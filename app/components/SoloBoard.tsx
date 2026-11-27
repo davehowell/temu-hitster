@@ -30,7 +30,7 @@ export function SoloBoard({
   error: string | null;
   onPlay: () => void;
   onPause: () => void;
-  onLock: (index: number, bet: TitleArtistBet | null) => Promise<void>;
+  onLock: (token: string, index: number, bet: TitleArtistBet | null) => Promise<void>;
   onAdjustYear: (year: number) => void;
   onNext: () => void;
   onClose: () => void;
@@ -125,7 +125,13 @@ export function SoloBoard({
       </Panel>
 
       {round && !reveal && (
-        <TurnPanel key={round.token} game={game} myId={game.hostId} onLock={onLock} onChallenge={async () => {}} />
+        <TurnPanel
+          key={round.token}
+          game={game}
+          myId={game.hostId}
+          onLock={(i, bet) => onLock(round.token, i, bet)}
+          onChallenge={async () => {}}
+        />
       )}
 
       <div>

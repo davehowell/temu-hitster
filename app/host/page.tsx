@@ -191,9 +191,10 @@ export default function HostPage() {
   // rethrows them for callers that need to know (e.g. TurnPanel).
   async function djStrict(fn: (g: GameState, deck: Map<string, Card>) => GameState) {
     const g = current();
-    if (!g || !code) return;
+    if (!g || !code) throw new Error("The game isn't loaded yet.");
     try {
       await save(fn(g, loadDeckMap(code)));
+      setError(null);
     } catch (e) {
       setError(String(e));
       throw e;
@@ -277,9 +278,14 @@ export default function HostPage() {
     }
   }
 
-  // Place → reveal straight away (nobody to challenge in solo).
-  const soloLock = (index: number, bet: TitleArtistBet | null) =>
-    djStrict((g, d) => computeReveal(lockPlacement(g, g.hostId, index, bet), d));
+  // Place → reveal straight away (nobody to challenge in solo). Ignored if
+  // the round moved on since the panel was shown.
+  const soloLock = (token: string, index: number, bet: TitleArtistBet | null) =>
+    djStrict((g, d) =>
+      g.round?.token === token
+        ? computeReveal(lockPlacement(g, g.hostId, index, bet), d)
+        : g,
+    );
 
   // Commit the turn and start the next song in the same tap.
   async function soloNext() {
