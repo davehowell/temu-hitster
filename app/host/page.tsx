@@ -116,6 +116,12 @@ export default function HostPage() {
 
   function closeRoom() {
     if (solo) {
+      // Keep the deck for "Play again" even if this tab reloaded mid-game
+      // (the in-memory deck is gone then, but the solo copy is saved).
+      if (!deck) {
+        const saved = [...loadDeckMap(SOLO_CODE).values()];
+        if (saved.length) setDeck(saved);
+      }
       clearSolo();
       setPlaying(false);
       setPlayError(null);
