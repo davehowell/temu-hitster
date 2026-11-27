@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { Panel, PlacementPreview, SongCard, Timeline } from "@/app/components/ui";
 import { TurnPanel, type TitleArtistBet } from "@/app/components/TurnPanel";
 import { useGame, useQueryParam } from "@/lib/game/useGame";
@@ -26,9 +27,9 @@ export default function PlayPage() {
       <Centered>
         <div className="text-center">
           <p>You&apos;re not in this game.</p>
-          <a href={`/join?code=${code ?? ""}`} className="text-accent underline">
+          <Link href={`/join?code=${code ?? ""}`} className="text-accent underline">
             Join it
-          </a>
+          </Link>
         </div>
       </Centered>
     );

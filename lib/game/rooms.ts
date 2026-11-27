@@ -1,4 +1,4 @@
-import { supabase } from "@/lib/supabase/client";
+import { supabase, supabaseConfigured } from "@/lib/supabase/client";
 import type { GameState } from "./types";
 
 // Ambiguous letters/numbers removed so codes are easy to read aloud.
@@ -12,9 +12,26 @@ export function generateCode(len = 4): string {
   return s;
 }
 
+// Turn a Supabase error into something a host can act on. The common cases
+// are a deployment without Supabase env, and a free-tier project that has
+// been paused for inactivity (requests then fail at the network level).
+function explain(prefix: string, message: string): Error {
+  if (!supabaseConfigured) {
+    return new Error(
+      `${prefix}: the game server isn't configured for this deployment (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY are empty).`,
+    );
+  }
+  if (/failed to fetch|fetch failed|networkerror|load failed/i.test(message)) {
+    return new Error(
+      `${prefix}: couldn't reach the game server — the Supabase project may be paused (restore it in the Supabase dashboard), or you're offline.`,
+    );
+  }
+  return new Error(`${prefix}: ${message}`);
+}
+
 export async function createGame(state: GameState): Promise<void> {
   const { error } = await supabase.from("games").insert({ code: state.code, state });
-  if (error) throw new Error(`Could not create room: ${error.message}`);
+  if (error) throw explain("Could not create room", error.message);
 }
 
 export async function loadGame(code: string): Promise<GameState | null> {
@@ -23,7 +40,7 @@ export async function loadGame(code: string): Promise<GameState | null> {
     .select("state")
     .eq("code", code)
     .maybeSingle();
-  if (error) throw new Error(error.message);
+  if (error) throw explain("Could not load the game", error.message);
   return (data?.state as GameState) ?? null;
 }
 
@@ -32,7 +49,7 @@ export async function saveGame(state: GameState): Promise<void> {
     .from("games")
     .update({ state })
     .eq("code", state.code);
-  if (error) throw new Error(`Could not sync game: ${error.message}`);
+  if (error) throw explain("Could not sync game", error.message);
 }
 
 // Subscribe to row changes for a room. Returns an unsubscribe fn.

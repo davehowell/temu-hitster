@@ -1,12 +1,13 @@
 import Image from "next/image";
 import Link from "next/link";
+import { withBase } from "@/lib/config";
 
 export default function Home() {
   return (
     <main className="flex flex-1 flex-col items-center justify-center gap-10 px-6 py-16 text-center">
       <div className="space-y-4">
         <Image
-          src="/logo.jpg"
+          src={withBase("/logo.jpg")}
           alt="A star dancing on a disco floor"
           width={1000}
           height={750}

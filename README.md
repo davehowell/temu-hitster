@@ -46,6 +46,47 @@ then expose it with a tunnel (e.g. `npx localtunnel --port 3000` or ngrok), and 
 Spotify redirect URI + `NEXT_PUBLIC_SPOTIFY_REDIRECT_URI` to the tunnel's HTTPS URL.
 The Web Playback SDK and PWA install both want HTTPS anyway.
 
+## Deploy to GitHub Pages (optional)
+
+The app is fully client-side, so it can be served as a static site. The
+included workflow (`.github/workflows/pages.yml`) builds a static export and
+publishes it to GitHub Pages. It only runs when you opt in.
+
+1. **Settings → Pages → Source: GitHub Actions.**
+2. **Settings → Secrets and variables → Actions → Variables**, add:
+   - `DEPLOY_PAGES` = `true`
+   - `NEXT_PUBLIC_SPOTIFY_CLIENT_ID`, `NEXT_PUBLIC_SUPABASE_URL`,
+     `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Use Variables, not Secrets: these
+     values end up in the public JS bundle anyway.
+   - Any `NEXT_PUBLIC_FEATURE_*` flags you want on (see below).
+   Every `NEXT_PUBLIC_*` variable is passed to the build. The base path and
+   the Spotify redirect URI are derived from the Pages URL.
+3. In the Spotify dashboard, add the redirect URI the workflow prints, e.g.
+   `https://<user>.github.io/<repo>/callback`.
+4. Push to `main`, or run the workflow by hand (**Actions → Deploy to GitHub
+   Pages → Run workflow**). Changing a variable does **not** redeploy by
+   itself; re-run the workflow.
+
+After a deploy, `https://<user>.github.io/<repo>/build-info.json` shows the
+commit, which flags were on, and whether Spotify/Supabase were configured.
+
+To try the export locally:
+
+```bash
+STATIC_EXPORT=1 NEXT_PUBLIC_BASE_PATH=/temu-hitster npm run build
+# then serve ./out under /temu-hitster/ with any static file server
+```
+
+### Before a game night
+
+- Free Supabase projects pause after about a week without use. Open the
+  Supabase dashboard and **Restore** the project if it's paused. The app says
+  "couldn't reach the game server" when this happens.
+- The host's Spotify account needs **Premium**.
+- Spotify apps in Development Mode only let allowlisted users log in. Add
+  anyone else who will *host* under **User Management** in the Spotify
+  dashboard (max 5). Players who only join don't need adding.
+
 ## How playback works (important)
 
 The Spotify **Web Playback SDK does not run in mobile browsers**. So:

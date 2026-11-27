@@ -37,7 +37,7 @@ import {
 } from "@/lib/game/actions";
 import { playerById } from "@/lib/game/logic";
 import type { Card, GameState } from "@/lib/game/types";
-import { WINNING_CARD_COUNT } from "@/lib/config";
+import { SPOTIFY_CLIENT_ID, WINNING_CARD_COUNT, withBase } from "@/lib/config";
 
 const HOST_ROOM_KEY = "hitster.host.room";
 
@@ -213,7 +213,14 @@ export default function HostPage() {
             Connect your Spotify (Premium) account. Your listening history becomes the
             deck, and this device becomes the DJ.
           </p>
-          <Button onClick={() => beginLogin()}>Connect Spotify</Button>
+          {SPOTIFY_CLIENT_ID ? (
+            <Button onClick={() => beginLogin()}>Connect Spotify</Button>
+          ) : (
+            <p className="rounded-lg bg-yellow-500/10 p-3 text-sm text-yellow-300">
+              Spotify isn&apos;t configured for this deployment yet
+              (NEXT_PUBLIC_SPOTIFY_CLIENT_ID is empty).
+            </p>
+          )}
           {error && <p className="text-sm text-red-400">{error}</p>}
         </div>
       </Centered>
@@ -240,7 +247,7 @@ export default function HostPage() {
 
   // Lobby (room created, waiting for players).
   if (code && game && game.status === "lobby") {
-    const joinUrl = `${window.location.origin}/join?code=${code}`;
+    const joinUrl = `${window.location.origin}${withBase(`/join?code=${code}`)}`;
     return (
       <div className="mx-auto w-full max-w-md space-y-6 p-6">
         <h1 className="text-center text-2xl font-black">Lobby</h1>
