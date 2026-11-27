@@ -1,7 +1,7 @@
 // Spotify Web API client + the raw fetchers the deck builders use. Deck
 // assembly (filtering, diversity, ordering) lives in ./deck.ts.
 import { getAccessToken } from "./auth";
-import { SpotifyApiError } from "./errors";
+import { SpotifyApiError, isUnavailable } from "./errors";
 import type { SpotifyImage, SpotifyTrack } from "./candidate";
 
 const API = "https://api.spotify.com/v1";
@@ -33,6 +33,9 @@ export async function api<T>(path: string, attempt = 0): Promise<T> {
 }
 
 // Batch-fetch artist genres (up to 50 ids per call) to spot sleep/lo-fi artists.
+// New Development Mode apps can't use the batch endpoint (removed Feb 2026);
+// then we skip genre filtering rather than spend a call per artist — the
+// text blocklist still catches most sleep/lo-fi content.
 export async function fetchArtistGenres(ids: string[]): Promise<Map<string, string[]>> {
   const map = new Map<string, string[]>();
   for (let i = 0; i < ids.length; i += 50) {
@@ -42,7 +45,11 @@ export async function fetchArtistGenres(ids: string[]): Promise<Map<string, stri
         `/artists?ids=${chunk.join(",")}`,
       );
       for (const a of data.artists ?? []) map.set(a.id, a.genres ?? []);
-    } catch {
+    } catch (e) {
+      if (isUnavailable(e)) {
+        console.log("[hitster] artist genres unavailable to this app — skipping genre filter");
+        break;
+      }
       /* a failed genre lookup just means those artists aren't genre-filtered */
     }
   }
@@ -52,7 +59,8 @@ export async function fetchArtistGenres(ids: string[]): Promise<Map<string, stri
 export interface SpotifyProfile {
   id: string;
   display_name: string | null;
-  product: string; // "premium" | "free" | ...
+  // Not returned to new Development Mode apps since Feb 2026.
+  product?: string; // "premium" | "free" | ...
   country?: string; // market code, needed for artist top-tracks
   images: SpotifyImage[];
 }
@@ -89,11 +97,16 @@ export async function recentlyPlayed(): Promise<SpotifyTrack[]> {
   return (data.items ?? []).map((it) => it.track);
 }
 
-export async function topArtistIds(range: string, limit: number): Promise<string[]> {
-  const data = await api<{ items: { id: string }[] }>(
+export interface ArtistRef {
+  id: string;
+  name: string;
+}
+
+export async function topArtists(range: string, limit: number): Promise<ArtistRef[]> {
+  const data = await api<{ items: ArtistRef[] }>(
     `/me/top/artists?time_range=${range}&limit=${limit}`,
   );
-  return data.items.map((a) => a.id);
+  return (data.items ?? []).map((a) => ({ id: a.id, name: a.name }));
 }
 
 // An artist's biggest hits in a single call — hugely cheaper than digging
@@ -106,4 +119,15 @@ export async function artistTopTracks(
     `/artists/${artistId}/top-tracks?market=${market}`,
   );
   return data.tracks ?? [];
+}
+
+// Stand-in for artistTopTracks when that endpoint is unavailable (removed for
+// new Development Mode apps, Feb 2026): search the artist's tracks. Search is
+// capped at 10 results; keep only tracks where they're the primary artist.
+export async function searchArtistTracks(artist: ArtistRef): Promise<SpotifyTrack[]> {
+  const q = encodeURIComponent(`artist:"${artist.name.replace(/"/g, "")}"`);
+  const data = await api<{ tracks?: { items: SpotifyTrack[] } }>(
+    `/search?type=track&limit=10&q=${q}`,
+  );
+  return (data.tracks?.items ?? []).filter((t) => t?.artists?.[0]?.id === artist.id);
 }
