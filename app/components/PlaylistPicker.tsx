@@ -2,7 +2,7 @@
 // Deck source: one of the host's own playlists (FEATURE_PLAYLIST_DECK).
 // Spotify only lets this app read playlists the user owns or collaborates on,
 // so others' playlists are hidden; a pasted link to one gets a clear message.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/app/components/ui";
 import { myPlaylists, parsePlaylistId, type PlaylistSummary } from "@/lib/spotify/api";
 import { beginLogin, hasScopes, logout } from "@/lib/spotify/auth";
@@ -18,13 +18,20 @@ export function PlaylistPicker({
   profileId: string | null;
   onBuilt: (deck: Card[], note: string) => void;
 }) {
-  const [playlists, setPlaylists] = useState<PlaylistSummary[] | null>(null);
-  const [hiddenCount, setHiddenCount] = useState(0);
+  const [allPlaylists, setAllPlaylists] = useState<PlaylistSummary[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [link, setLink] = useState("");
   const [progress, setProgress] = useState<DeckProgress | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // If the host switches deck source mid-build, drop the result.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   if (!hasScopes(PLAYLIST_SCOPES)) {
     return (
@@ -50,11 +57,7 @@ export function PlaylistPicker({
     setError(null);
     setBusy(true);
     try {
-      const all = await myPlaylists();
-      // Only playlists Spotify will let us read the songs of.
-      const readable = all.filter((p) => p.collaborative || (profileId && p.ownerId === profileId));
-      setPlaylists(readable);
-      setHiddenCount(all.length - readable.length);
+      setAllPlaylists(await myPlaylists());
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
     } finally {
@@ -67,13 +70,16 @@ export function PlaylistPicker({
     setBusy(true);
     try {
       const { deck, total } = await buildDeckFromPlaylist(id, setProgress);
+      if (!mounted.current) return;
       if (deck.length === 0) {
         throw new Error(total === 0 ? "That playlist is empty." : "None of that playlist's tracks can be used.");
       }
       onBuilt(deck, total > deck.length ? `kept ${deck.length} of ${total} tracks` : "");
     } catch (e) {
       setProgress(null);
-      if (e instanceof SpotifyApiError && (e.status === 403 || e.status === 404)) {
+      if (e instanceof SpotifyApiError && e.status === 404) {
+        setError("That playlist couldn't be found — check the link.");
+      } else if (e instanceof SpotifyApiError && e.status === 403) {
         setError(
           "Spotify only lets this app read playlists you own or collaborate on. " +
             "In the Spotify app, add the songs to a playlist of your own, then pick that.",
@@ -87,6 +93,11 @@ export function PlaylistPicker({
   }
 
   const linkId = parsePlaylistId(link);
+  // Only playlists Spotify will let us read the songs of (derived on render,
+  // so it's right even if the profile loaded after the list).
+  const playlists =
+    allPlaylists?.filter((p) => p.collaborative || (!!profileId && p.ownerId === profileId)) ?? null;
+  const hiddenCount = (allPlaylists?.length ?? 0) - (playlists?.length ?? 0);
 
   return (
     <div className="space-y-3">
@@ -99,7 +110,10 @@ export function PlaylistPicker({
           {playlists.map((p) => (
             <button
               key={p.id}
-              onClick={() => setSelected(p.id)}
+              onClick={() => {
+                setSelected(p.id);
+                setLink("");
+              }}
               className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm ${
                 selected === p.id ? "bg-accent/20 ring-1 ring-accent" : "bg-white/5"
               }`}

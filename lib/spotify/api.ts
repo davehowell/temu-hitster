@@ -202,8 +202,10 @@ export async function playlistTracks(
 export function parsePlaylistId(input: string): string | null {
   const s = input.trim();
   const m =
-    s.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(?:user\/[^/]+\/)?playlist\/([A-Za-z0-9]{22})/) ??
-    s.match(/^spotify:(?:user:[^:]+:)?playlist:([A-Za-z0-9]{22})$/) ??
+    s.match(
+      /open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/)?(?:embed\/)?(?:user\/[^/]+\/)?playlist\/([A-Za-z0-9]{22})(?=$|[/?#])/i,
+    ) ??
+    s.match(/^spotify:(?:user:[^:]+:)?playlist:([A-Za-z0-9]{22})$/i) ??
     s.match(/^([A-Za-z0-9]{22})$/);
   return m?.[1] ?? null;
 }

@@ -152,7 +152,7 @@ export async function buildDeck(
 
 export interface PlaylistDeckResult {
   deck: Card[];
-  total: number; // tracks found in the playlist
+  total: number; // entries in the playlist (incl. local files/podcasts we skip)
 }
 
 // Build the deck from one playlist the host owns or collaborates on. The
@@ -163,10 +163,12 @@ export async function buildDeckFromPlaylist(
   onProgress?: (p: DeckProgress) => void,
 ): Promise<PlaylistDeckResult> {
   onProgress?.({ stage: "Reading the playlist", count: 0 });
-  const tracks = await playlistTracks(playlistId, 1000, (fetched) =>
-    onProgress?.({ stage: "Reading the playlist", count: fetched }),
-  );
+  let reported: number | null = null; // the playlist's own entry count
+  const tracks = await playlistTracks(playlistId, 1000, (fetched, total) => {
+    reported = total;
+    onProgress?.({ stage: "Reading the playlist", count: fetched });
+  });
   const pool = dedupeEarliest(toCandidates(tracks, { textFilter: false }));
   const deck = await finishDeck(pool, { genreFilter: false, caps: false }, onProgress);
-  return { deck, total: tracks.length };
+  return { deck, total: reported ?? tracks.length };
 }

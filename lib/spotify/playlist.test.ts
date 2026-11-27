@@ -34,6 +34,9 @@ describe("parsePlaylistId", () => {
     [`https://open.spotify.com/intl-de/playlist/${id}`, id],
     [`spotify:playlist:${id}`, id],
     [`  ${id}  `, id],
+    [`https://open.spotify.com/intl-en-us/playlist/${id}`, id],
+    [`https://OPEN.SPOTIFY.COM/embed/playlist/${id}?utm=x`, id],
+    [`https://open.spotify.com/playlist/${id}extra`, null],
     ["https://open.spotify.com/album/37i9dQZF1DXcBWIGoYBM5M", null],
     ["hello", null],
   ])("%s", (input, want) => {
@@ -112,7 +115,7 @@ describe("buildDeckFromPlaylist", () => {
       }),
     );
     const { deck, total } = await buildDeckFromPlaylist("pl");
-    expect(total).toBe(4); // entries read (local files excluded)
+    expect(total).toBe(5); // the playlist's own count, incl. what we skip
     expect(deck.map((c) => c.trackId).sort()).toEqual(["1", "2"]);
   });
 });

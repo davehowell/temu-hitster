@@ -113,7 +113,7 @@ async function refresh(tokens: StoredTokens): Promise<StoredTokens> {
     // Spotify may or may not return a new refresh token.
     refreshToken: json.refresh_token ?? tokens.refreshToken,
     expiresAt: Date.now() + json.expires_in * 1000,
-    scope: json.scope ?? tokens.scope,
+    scope: json.scope || tokens.scope, // refreshes may omit (or blank) it
   };
   store(next);
   return next;
