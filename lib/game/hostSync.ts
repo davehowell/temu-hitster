@@ -65,6 +65,15 @@ export class HostSync {
     return this.latest;
   }
 
+  // Take a state that's already on the server (written by someone else's
+  // code path, e.g. a compare-and-swap update) without writing it again.
+  adopt(state: GameState): void {
+    if (state.code !== this.code) return;
+    this.pending = [];
+    this.confirmed = state;
+    this.set(state);
+  }
+
   save(next: GameState): Promise<void> {
     const entry = { key: canonical(next), state: next };
     this.pending.push(entry);

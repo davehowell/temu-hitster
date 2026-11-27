@@ -141,3 +141,17 @@ describe("HostSync", () => {
     expect(seen).toHaveLength(0);
   });
 });
+
+describe("HostSync.adopt", () => {
+  it("takes a server state without writing it", async () => {
+    const { base, f, sync } = setup();
+    void sync.save(withTurn(base, 1));
+    sync.adopt(withTurn(base, 5));
+    expect(sync.current()?.turnPointer).toBe(5);
+    // A late echo of the older own write is not "pending" any more → applied as server state.
+    f.echo(withTurn(base, 1));
+    expect(sync.current()?.turnPointer).toBe(1);
+    await flush();
+    expect(f.writes).toHaveLength(1); // only the save; adopt wrote nothing
+  });
+});

@@ -53,7 +53,8 @@ export default function HostPage() {
   const [playing, setPlaying] = useState(false);
   const [playBusy, setPlayBusy] = useState(false);
 
-  const { game, save, current } = useHostGame(code);
+  const { game, save, current, adopt } = useHostGame(code);
+  const [starting, setStarting] = useState(false);
 
   useEffect(() => {
     const ok = isAuthed();
@@ -155,13 +156,20 @@ export default function HostPage() {
   // Start from the freshest lobby, so a player who joined a moment ago isn't
   // dropped by a start based on an older snapshot.
   async function startRoom() {
-    if (!code) return;
+    if (!code || starting) return;
+    setStarting(true);
     setError(null);
     try {
       const deckMap = loadDeckMap(code);
-      await updateGame(code, (g) => (g.status === "lobby" ? startGame(g, deckMap) : null));
+      const started = await updateGame(code, (g) =>
+        g.status === "lobby" ? startGame(g, deckMap) : null,
+      );
+      if (!started) throw new Error("This room no longer exists.");
+      adopt(started); // don't wait for the realtime echo
     } catch (e) {
       setError(String(e));
+    } finally {
+      setStarting(false);
     }
   }
 
@@ -294,7 +302,7 @@ export default function HostPage() {
         />
         <Button
           className="w-full"
-          disabled={game.players.length < 1 || !deviceId}
+          disabled={game.players.length < 1 || !deviceId || starting}
           onClick={startRoom}
         >
           {game.players.length < 1

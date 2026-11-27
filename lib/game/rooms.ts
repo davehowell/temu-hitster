@@ -40,7 +40,10 @@ export async function saveGame(state: GameState): Promise<void> {
 // moment (or a join landing during Start) could silently drop a player.
 // updateGame re-reads the row, applies `fn`, and writes only if nobody else
 // wrote in between (updated_at unchanged — the trigger bumps it on every
-// write); otherwise it re-reads and tries again.
+// write); otherwise it re-reads and tries again. (updated_at is now() at
+// microsecond precision; two writes landing in the same microsecond could
+// still collide. A version column would close that, at the cost of a
+// schema migration.)
 
 export interface CasIO<V> {
   read(): Promise<{ state: GameState; version: V } | null>;
@@ -51,9 +54,10 @@ export interface CasIO<V> {
 export async function casUpdate<V>(
   io: CasIO<V>,
   fn: (current: GameState) => GameState | null, // null = nothing to change
-  attempts = 6,
+  attempts = 8,
+  // Exponential backoff with full jitter, so a crowd joining at once spreads out.
   pause: (attempt: number) => Promise<void> = (a) =>
-    new Promise((r) => setTimeout(r, 80 * (a + 1) + Math.random() * 120)),
+    new Promise((r) => setTimeout(r, Math.random() * Math.min(1500, 60 * 2 ** a))),
 ): Promise<GameState | null> {
   for (let attempt = 0; attempt < attempts; attempt++) {
     const row = await io.read();
@@ -61,7 +65,7 @@ export async function casUpdate<V>(
     const next = fn(row.state);
     if (!next) return row.state;
     if (await io.write(next, row.version)) return next;
-    await pause(attempt);
+    if (attempt + 1 < attempts) await pause(attempt);
   }
   throw new Error("The room is busy right now — please try again.");
 }

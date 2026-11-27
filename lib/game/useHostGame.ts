@@ -18,6 +18,7 @@ export function useHostGame(
   game: GameState | null;
   save: (next: GameState) => Promise<void>;
   current: () => GameState | null;
+  adopt: (state: GameState) => void;
 } {
   const [view, setView] = useState<{ code: string; state: GameState } | null>(null);
   const sync = useRef<HostSync | null>(null);
@@ -40,10 +41,12 @@ export function useHostGame(
   }, []);
 
   const current = useCallback(() => sync.current?.current() ?? null, []);
+  const adopt = useCallback((state: GameState) => sync.current?.adopt(state), []);
 
   return {
     game: view && view.code === code ? view.state : null,
     save,
     current,
+    adopt,
   };
 }
