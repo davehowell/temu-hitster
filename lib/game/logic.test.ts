@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  addHostPlayer,
   insertSorted,
   isPlacementCorrect,
   nextTurnPointer,
@@ -8,7 +9,7 @@ import {
   turnMode,
 } from "./logic";
 import { card, deckOf, lobby } from "./fixtures.test-util";
-import { lockPlacement, startGame, submitChallenge, computeReveal } from "./actions";
+import { commitAndNext, lockPlacement, startGame, submitChallenge, computeReveal } from "./actions";
 
 describe("isPlacementCorrect", () => {
   const tl = [card("a", 1980), card("b", 1990), card("c", 2000)];
@@ -122,5 +123,46 @@ describe("turnMode", () => {
 
   it("returns null for someone not in the game", () => {
     expect(turnMode(started(), "stranger")).toBeNull();
+  });
+});
+
+describe("addHostPlayer", () => {
+  it("seats the host once, as a normal player flagged isHost", () => {
+    const g = lobby(["a"], []);
+    const seated = addHostPlayer(g, "  Dave ");
+    expect(seated.players.map((p) => [p.id, p.name, p.isHost])).toEqual([
+      ["a", "A", false],
+      ["host", "Dave", true],
+    ]);
+    expect(g.players).toHaveLength(1); // input untouched
+    expect(addHostPlayer(seated, "Again")).toBe(seated); // idempotent
+  });
+
+  it("falls back to a default name", () => {
+    expect(addHostPlayer(lobby([], []), " ").players[0].name).toBe("Host");
+  });
+
+  it("adds no fields an older client wouldn't know", () => {
+    const seated = addHostPlayer(lobby(["a"], []), "Dave");
+    expect(Object.keys(seated.players[1]).sort()).toEqual(Object.keys(seated.players[0]).sort());
+    expect(Object.keys(seated).sort()).toEqual(Object.keys(lobby(["a"], [])).sort());
+  });
+
+  it("puts the host in the turn order with a starter card", () => {
+    const deck = [card("s1", 1970), card("s2", 1990), card("m", 1980)];
+    const g = startGame(addHostPlayer(lobby(["a"], deck), "Dave"), deckOf(deck));
+    expect([...g.turnOrder].sort()).toEqual(["a", "host"]);
+    expect(g.players.find((p) => p.id === "host")!.timeline).toHaveLength(1);
+  });
+
+  it("lets a lone host play a full round with nobody to challenge", () => {
+    const deck = [card("s1", 1970), card("m", 1980), card("x", 2000)];
+    const g = startGame(addHostPlayer(lobby([], deck), "Dave"), deckOf(deck));
+    expect(turnMode(g, "host")).toBe("place");
+    const r = computeReveal(lockPlacement(g, "host", 1, null), deckOf(deck));
+    expect(r.round?.reveal?.keptBy).toBe("host");
+    const next = commitAndNext(r);
+    expect(next.round?.activePlayerId).toBe("host");
+    expect(next.round?.token).toBe("x");
   });
 });
