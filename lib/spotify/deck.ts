@@ -236,7 +236,11 @@ export async function buildDeckFromPlaylist(
     reported = total;
     onProgress?.({ stage: "Reading the playlist", count: fetched });
   });
-  const pool = dedupeEarliest(toCandidates(tracks, { textFilter: false }));
+  // With original-year on, keep compilation tracks so that stage can judge
+  // them (look up the real year) instead of dropping them here.
+  const pool = dedupeEarliest(
+    toCandidates(tracks, { textFilter: false, keepCompilations: FEATURE_ORIGINAL_YEAR }),
+  );
   const deck = await finishDeck(pool, { genreFilter: false, caps: false }, onProgress);
   return { deck, total: reported ?? tracks.length };
 }
