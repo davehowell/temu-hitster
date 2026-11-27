@@ -183,8 +183,10 @@ export default function HostPage() {
     const d = (await getDevices()).filter((x) => !x.name.includes("Hitster"));
     setDevices(d);
     if (deviceId) return deviceId;
-    // Resuming a solo game: prefer the device it was played on.
-    const soloDevice = FEATURE_SOLO ? localStorage.getItem(SOLO_DEVICE_KEY) : null;
+    // Resuming a solo game: prefer the device it was played on (only then —
+    // a real room picks the active device as before).
+    const resumingSolo = FEATURE_SOLO && localStorage.getItem(HOST_ROOM_KEY) === SOLO_CODE;
+    const soloDevice = resumingSolo ? localStorage.getItem(SOLO_DEVICE_KEY) : null;
     const pick =
       d.find((x) => x.id === soloDevice) ?? d.find((x) => x.is_active) ?? d[0];
     if (pick) setDeviceId(pick.id);

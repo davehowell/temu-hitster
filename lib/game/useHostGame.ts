@@ -31,6 +31,9 @@ export function useHostGame(
     return () => {
       stop();
       if (sync.current === s) sync.current = null;
+      // Forget the old board, so re-opening the same code (e.g. a new solo
+      // game, always "SOLO") never flashes the previous one.
+      setView(null);
     };
   }, [code, io]);
 
