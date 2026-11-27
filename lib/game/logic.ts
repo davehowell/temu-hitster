@@ -1,5 +1,5 @@
 import type { Card, GameState, Player } from "./types";
-import { WINNING_CARD_COUNT } from "@/lib/config";
+import { STARTING_TOKENS, WINNING_CARD_COUNT } from "@/lib/config";
 
 export const PLAYER_COLORS = [
   "#ef4444", // red
@@ -69,6 +69,16 @@ export function makePlayer(
     timeline: [],
     connected: true,
   };
+}
+
+// Seat the host as a player (no-op if already seated). Pure: returns a copy.
+export function addHostPlayer(state: GameState, name: string): GameState {
+  if (state.players.some((p) => p.id === state.hostId)) return state;
+  const next = structuredClone(state);
+  next.players.push(
+    makePlayer(state.hostId, name.trim() || "Host", true, next.players.length, STARTING_TOKENS),
+  );
+  return next;
 }
 
 export function hasWon(player: Player): boolean {

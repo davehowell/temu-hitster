@@ -8,6 +8,7 @@ import {
   SongCard,
   Timeline,
 } from "@/app/components/ui";
+import { TurnPanel, type TitleArtistBet } from "@/app/components/TurnPanel";
 import { beginLogin, isAuthed, logout } from "@/lib/spotify/auth";
 import { getProfile, type SpotifyProfile } from "@/lib/spotify/api";
 import { buildDeck, type DeckProgress } from "@/lib/spotify/deck";
@@ -32,14 +33,23 @@ import {
   commitAndNext,
   computeReveal,
   loadDeckMap,
+  lockPlacement,
   saveDeck,
   startGame,
+  submitChallenge,
 } from "@/lib/game/actions";
-import { playerById } from "@/lib/game/logic";
+import { addHostPlayer, playerById } from "@/lib/game/logic";
 import type { Card, GameState } from "@/lib/game/types";
-import { WINNING_CARD_COUNT } from "@/lib/config";
+import { FEATURE_HOST_PLAYS, WINNING_CARD_COUNT } from "@/lib/config";
 
 const HOST_ROOM_KEY = "hitster.host.room";
+// "I'm playing too" choice + name, remembered between games (FEATURE_HOST_PLAYS).
+const HOST_PLAYS_KEY = "hitster.host.plays";
+
+interface HostSeat {
+  on: boolean;
+  name: string;
+}
 
 export default function HostPage() {
   const [authed, setAuthed] = useState<boolean | null>(null);
@@ -52,6 +62,7 @@ export default function HostPage() {
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playBusy, setPlayBusy] = useState(false);
+  const [hostSeat, setHostSeat] = useState<HostSeat>({ on: false, name: "" });
 
   const { game, save, current } = useHostGame(code);
 
@@ -63,7 +74,22 @@ export default function HostPage() {
     // in localStorage under hitster.deck.<code>).
     const savedRoom = localStorage.getItem(HOST_ROOM_KEY);
     if (savedRoom) setCode(savedRoom);
+    if (FEATURE_HOST_PLAYS) {
+      try {
+        const seat = JSON.parse(localStorage.getItem(HOST_PLAYS_KEY) ?? "null");
+        if (seat && typeof seat.on === "boolean") {
+          setHostSeat({ on: seat.on, name: String(seat.name ?? "") });
+        }
+      } catch {
+        /* ignore a corrupt value */
+      }
+    }
   }, []);
+
+  function updateHostSeat(seat: HostSeat) {
+    setHostSeat(seat);
+    localStorage.setItem(HOST_PLAYS_KEY, JSON.stringify(seat));
+  }
 
   function closeRoom() {
     localStorage.removeItem(HOST_ROOM_KEY);
@@ -142,15 +168,28 @@ export default function HostPage() {
   }
 
   // --- DJ actions (host is authoritative, holds the deck) ---
-  async function dj(fn: (g: GameState, deck: Map<string, Card>) => GameState) {
+  // Apply a transition to the latest state and save it. Reports errors, and
+  // rethrows them for callers that need to know (e.g. TurnPanel).
+  async function djStrict(fn: (g: GameState, deck: Map<string, Card>) => GameState) {
     const g = current();
     if (!g || !code) return;
     try {
       await save(fn(g, loadDeckMap(code)));
     } catch (e) {
       setError(String(e));
+      throw e;
     }
   }
+
+  async function dj(fn: (g: GameState, deck: Map<string, Card>) => GameState) {
+    await djStrict(fn).catch(() => {});
+  }
+
+  // The host's own moves when they also play (FEATURE_HOST_PLAYS).
+  const hostLock = (index: number, bet: TitleArtistBet | null) =>
+    djStrict((g) => lockPlacement(g, g.hostId, index, bet));
+  const hostChallenge = (index: number) =>
+    djStrict((g) => submitChallenge(g, g.hostId, index));
 
   async function playMystery() {
     if (!game?.round || !code || !deviceId) {
@@ -231,6 +270,8 @@ export default function HostPage() {
         onAdjustYear={(y) => dj((g) => adjustYear(g, y))}
         onNext={() => dj((g) => commitAndNext(g))}
         onClose={closeRoom}
+        onHostLock={hostLock}
+        onHostChallenge={hostChallenge}
         playing={playing}
         playBusy={playBusy}
         error={error}
@@ -240,6 +281,9 @@ export default function HostPage() {
 
   // Lobby (room created, waiting for players).
   if (code && game && game.status === "lobby") {
+    const hostJoins =
+      FEATURE_HOST_PLAYS && hostSeat.on && !game.players.some((p) => p.id === game.hostId);
+    const seated = game.players.length + (hostJoins ? 1 : 0);
     const joinUrl = `${window.location.origin}/join?code=${code}`;
     return (
       <div className="mx-auto w-full max-w-md space-y-6 p-6">
@@ -255,7 +299,7 @@ export default function HostPage() {
         </Panel>
         <div>
           <div className="mb-2 text-sm text-white/50">
-            Players ({game.players.length})
+            Players ({seated})
           </div>
           <div className="space-y-2">
             {game.players.map((p) => (
@@ -267,11 +311,46 @@ export default function HostPage() {
                 {p.name}
               </div>
             ))}
-            {game.players.length === 0 && (
+            {hostJoins && (
+              <div className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2">
+                <span className="h-3 w-3 rounded-full bg-white/30" />
+                {hostSeat.name.trim() || "Host"}{" "}
+                <span className="text-xs text-white/40">(you, joins at start)</span>
+              </div>
+            )}
+            {seated === 0 && (
               <p className="text-sm text-white/40">Waiting for players to join…</p>
             )}
           </div>
         </div>
+        {FEATURE_HOST_PLAYS && (
+          <Panel className="space-y-2">
+            <label className="flex items-center gap-2 text-sm font-semibold">
+              <input
+                type="checkbox"
+                checked={hostSeat.on}
+                onChange={(e) => updateHostSeat({ ...hostSeat, on: e.target.checked })}
+              />
+              I&apos;m playing too
+            </label>
+            {hostSeat.on && (
+              <>
+                <input
+                  value={hostSeat.name}
+                  onChange={(e) => updateHostSeat({ ...hostSeat, name: e.target.value })}
+                  placeholder="Your name"
+                  maxLength={20}
+                  className="w-full rounded-lg bg-white/10 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-accent"
+                />
+                <p className="text-xs text-white/50">
+                  You&apos;ll get your own turn panel under the DJ controls. Honour
+                  system: this device holds the deck, and the Spotify app / lock screen
+                  shows what&apos;s playing — don&apos;t peek.
+                </p>
+              </>
+            )}
+          </Panel>
+        )}
         <PlaybackPicker
           devices={devices}
           deviceId={deviceId}
@@ -281,10 +360,12 @@ export default function HostPage() {
         />
         <Button
           className="w-full"
-          disabled={game.players.length < 1 || !deviceId}
-          onClick={() => dj((g, d) => startGame(g, d))}
+          disabled={seated < 1 || !deviceId}
+          onClick={() =>
+            dj((g, d) => startGame(hostJoins ? addHostPlayer(g, hostSeat.name) : g, d))
+          }
         >
-          {game.players.length < 1
+          {seated < 1
             ? "Waiting for a player to join"
             : !deviceId
               ? "Pick a playback device"
@@ -420,6 +501,8 @@ function DjBoard({
   onAdjustYear,
   onNext,
   onClose,
+  onHostLock,
+  onHostChallenge,
   playing,
   playBusy,
   error,
@@ -431,6 +514,9 @@ function DjBoard({
   onAdjustYear: (year: number) => void;
   onNext: () => void;
   onClose: () => void;
+  // The host's own moves, when the host is also a player.
+  onHostLock: (index: number, bet: TitleArtistBet | null) => Promise<void>;
+  onHostChallenge: (index: number) => Promise<void>;
   playing: boolean;
   playBusy: boolean;
   error: string | null;
@@ -452,6 +538,7 @@ function DjBoard({
   const round = game.round;
   const active = round ? playerById(game, round.activePlayerId) : null;
   const reveal = round?.reveal ?? null;
+  const hostIsPlayer = !!playerById(game, game.hostId);
 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-4 p-4">
@@ -540,6 +627,16 @@ function DjBoard({
           </>
         )}
       </Panel>
+
+      {hostIsPlayer && round && (
+        <TurnPanel
+          key={round.token}
+          game={game}
+          myId={game.hostId}
+          onLock={onHostLock}
+          onChallenge={onHostChallenge}
+        />
+      )}
 
       <div className="space-y-3">
         {game.players.map((p) => (
