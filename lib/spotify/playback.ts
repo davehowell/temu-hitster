@@ -5,6 +5,7 @@
 //   2. In-app SDK device (desktop browsers only): plays inside this tab.
 // Either way the host needs Spotify Premium.
 import { getAccessToken } from "./auth";
+import { SpotifyApiError } from "./errors";
 
 const API = "https://api.spotify.com/v1";
 
@@ -45,7 +46,18 @@ export async function playUri(deviceId: string, uri: string): Promise<void> {
     { uris: [uri] },
   );
   if (!res.ok && res.status !== 204) {
-    throw new Error(`play failed (${res.status}) — is the Spotify app open and Premium?`);
+    let body = "";
+    try {
+      body = await res.text();
+    } catch {
+      /* ignore */
+    }
+    throw new SpotifyApiError(
+      res.status,
+      "/me/player/play",
+      body,
+      `play failed (${res.status}) — is the Spotify app open and Premium?`,
+    );
   }
 }
 
