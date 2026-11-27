@@ -69,12 +69,17 @@ export function PlaylistPicker({
     setError(null);
     setBusy(true);
     try {
-      const { deck, total } = await buildDeckFromPlaylist(id, setProgress);
+      let detail: string | undefined; // e.g. "3 years corrected…" (original-year)
+      const { deck, total } = await buildDeckFromPlaylist(id, (p) => {
+        setProgress(p);
+        detail = p.detail ?? detail;
+      });
       if (!mounted.current) return;
       if (deck.length === 0) {
         throw new Error(total === 0 ? "That playlist is empty." : "None of that playlist's tracks can be used.");
       }
-      onBuilt(deck, total > deck.length ? `kept ${deck.length} of ${total} tracks` : "");
+      const notes = [total > deck.length ? `kept ${deck.length} of ${total} tracks` : "", detail ?? ""];
+      onBuilt(deck, notes.filter(Boolean).join(" · "));
     } catch (e) {
       setProgress(null);
       if (e instanceof SpotifyApiError && e.status === 404) {

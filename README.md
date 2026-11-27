@@ -144,13 +144,33 @@ both will need babysitting; splitting them "just works."
   wrongly-placed card.
 - **Host year override** on reveal, to fix bad `release_date` values.
 
+## Optional features (build-time flags)
+
+All off by default; with none set, the game behaves as described above.
+Set them in `.env.local` (or as repository variables for the Pages
+deploy) to `1`:
+
+| Flag | What it adds |
+|---|---|
+| `NEXT_PUBLIC_FEATURE_HOST_PLAYS` | Lobby checkbox "I'm playing too": the host gets a seat and a turn panel under the DJ controls. Honour system — the host's device holds the deck. |
+| `NEXT_PUBLIC_FEATURE_SOLO` | "Play solo" in setup: just you, kept on this device (no room, no Supabase). The song loops while you place it and "Next song" starts the next one, so Spotify never stops in the background (important on iPhone). Your Spotify repeat setting is restored afterwards. |
+| `NEXT_PUBLIC_FEATURE_ORIGINAL_YEAR` | Cards use the song's original release year: remixes/live/acoustic versions are dropped, re-releases of the same song merged, and years looked up on [MusicBrainz](https://musicbrainz.org) by ISRC (e.g. a 2011 remaster of a 1975 song shows 1975). Reissues it can't confirm are dropped. |
+| `NEXT_PUBLIC_FEATURE_PLAYLIST_DECK` | Build the deck from one of your own (or collaborative) playlists instead of your listening history. Asks Spotify for playlist access, so existing hosts reconnect once. |
+
+Spotify apps created since February 2026 are in a stricter Development
+Mode: the owner needs Premium, at most 5 users can log in, and some
+endpoints are gone. The deck builder falls back automatically (track
+search instead of artist top-tracks; no genre filter), and playlists are
+readable only if you own or collaborate on them.
+
 ## Known rough edges / next steps
 
 - **Release-year accuracy**: uses `album.release_date` (earliest album we find per track).
   Re-releases/compilations can still report a wrong year — the host override is the
-  manual escape hatch, but it's ±1 at a time.
-- **Race conditions**: writes are last-write-wins on a single Supabase row. Fine for a
-  same-room party; would need funnelling through the host for anything bigger.
+  manual escape hatch. `NEXT_PUBLIC_FEATURE_ORIGINAL_YEAR` (above) corrects most of these.
+- **Race conditions**: writes are last-write-wins on a single Supabase row. Joining and
+  starting use a compare-and-swap on `updated_at`, so simultaneous joins aren't lost;
+  in-round moves are still last-write-wins. Fine for a same-room party.
 - **Deck tuning**: the top-artists catalogue pull is capped (8 artists × 4 albums × 3
   tracks) to stay under Spotify rate limits. Bump in `lib/spotify/api.ts` if you want a
   deeper deck.
