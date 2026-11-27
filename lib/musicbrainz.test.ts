@@ -69,25 +69,61 @@ describe("lookupFirstReleaseYears", () => {
       .mockResolvedValueOnce(jsonResponse({}, 503))
       .mockResolvedValueOnce(jsonResponse({ error: "The server is currently busy" }))
       .mockResolvedValueOnce(jsonResponse(FIXTURE));
-    const { years, reachable } = await lookupFirstReleaseYears(["GBUM71029604"], {
+    const { years, answered } = await lookupFirstReleaseYears(["GBUM71029604"], {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       sleep,
     });
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect(years.get("GBUM71029604")).toBe(1975);
-    expect(reachable).toBe(true);
+    expect(answered.has("GBUM71029604")).toBe(true);
   });
 
-  it("reports unreachable when every request fails", async () => {
+  it("marks nothing answered when every request fails", async () => {
     const fetchImpl = vi.fn(async () => {
       throw new TypeError("Failed to fetch");
     });
-    const { years, reachable } = await lookupFirstReleaseYears(["GBUM71029604"], {
+    const { years, answered } = await lookupFirstReleaseYears(["GBUM71029604"], {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       sleep,
     });
     expect(years.size).toBe(0);
-    expect(reachable).toBe(false);
+    expect(answered.size).toBe(0);
+  });
+
+  it("only marks ISRCs answered whose batch succeeded", async () => {
+    const isrcs = Array.from({ length: 30 }, (_, i) => `USAAA${String(i).padStart(7, "0")}`);
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ count: 0, recordings: [] })) // batch 1 ok
+      .mockResolvedValue(jsonResponse({}, 500)); // batch 2 fails
+    const { answered } = await lookupFirstReleaseYears(isrcs, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      sleep,
+    });
+    expect(answered.size).toBe(25);
+    expect(answered.has(isrcs[29])).toBe(false);
+  });
+
+  it("pages through a batch that matches more than 100 recordings", async () => {
+    const page1 = { count: 101, recordings: Array.from({ length: 100 }, () => ({ "first-release-date": "2000", isrcs: ["GBUM71029604"] })) };
+    const page2 = { count: 101, offset: 100, recordings: [{ "first-release-date": "1975", isrcs: ["GBUM71029604"] }] };
+    const fetchImpl = vi.fn().mockResolvedValueOnce(jsonResponse(page1)).mockResolvedValueOnce(jsonResponse(page2));
+    const { years, answered } = await lookupFirstReleaseYears(["GBUM71029604"], {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      sleep,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(String(fetchImpl.mock.calls[1][0])).toContain("offset=100");
+    expect(years.get("GBUM71029604")).toBe(1975);
+    expect(answered.has("GBUM71029604")).toBe(true);
+  });
+
+  it("honours Retry-After when throttled", async () => {
+    const throttled = new Response("{}", { status: 503, headers: { "Retry-After": "3" } });
+    const fetchImpl = vi.fn().mockResolvedValueOnce(throttled).mockResolvedValueOnce(jsonResponse(FIXTURE));
+    const sleepSpy = vi.fn(async () => {});
+    await lookupFirstReleaseYears(["GBUM71029604"], { fetchImpl: fetchImpl as unknown as typeof fetch, sleep: sleepSpy });
+    expect(sleepSpy).toHaveBeenCalledWith(3000);
   });
 
   it("skips malformed ISRCs and asks nothing for an empty list", async () => {
@@ -97,6 +133,6 @@ describe("lookupFirstReleaseYears", () => {
       sleep,
     });
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(res.reachable).toBe(true);
+    expect(res.answered.size).toBe(0);
   });
 });

@@ -329,13 +329,11 @@ export default function HostPage() {
         {deck ? (
           <>
             <p className="text-sm text-accent">✓ {deck.length} songs ready</p>
-            {progress && progress.stage !== "Deck ready" && (
-              <p className="text-xs text-white/50">{progress.stage.replace(/^Deck ready\s*/, "")}</p>
-            )}
+            {progress?.detail && <p className="text-xs text-white/50">{progress.detail}</p>}
           </>
         ) : (
           <>
-            <Button className="w-full" onClick={handleBuildDeck} disabled={!!progress && !progress.stage.startsWith("Deck ready")}>
+            <Button className="w-full" onClick={handleBuildDeck} disabled={!!progress && progress.stage !== "Deck ready"}>
               {progress ? progress.stage : "Build my deck from Spotify"}
             </Button>
             {progress && (

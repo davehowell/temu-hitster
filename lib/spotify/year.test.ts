@@ -41,6 +41,9 @@ describe("classify", () => {
     ["Song (Acoustic Version)", "alt"],
     ["Song - Demo", "alt"],
     ["Song (Taylor's Version)", "alt"],
+    ["Strobe - Original Mix", "ok"],
+    ["Song (Album Version)", "ok"],
+    ["Song (Deluxe Edition)", "ok"],
     ["Song - Remastered 2011", "suspect"],
     ["Song - 2009 Mix", "suspect"],
     ["Song (Mono)", "suspect"],
@@ -75,6 +78,21 @@ describe("songKey / mergeVersions", () => {
     expect(songKey(cand("Song", 2000, { artist: "a" }))).not.toBe(songKey(cand("Song", 2000, { artist: "b" })));
   });
 
+  it("keeps titles in other scripts distinct", () => {
+    expect(songKey(cand("夜に駆ける", 2019))).not.toBe(songKey(cand("群青", 2020)));
+    expect(songKey(cand("Кукла колдуна", 1998))).not.toBe(songKey(cand("Лесник", 1996)));
+    expect(songKey(cand("Café", 2000))).toBe(songKey(cand("Cafe", 2000)));
+  });
+
+  it("never merges titles that normalise to nothing", () => {
+    expect(songKey(cand("???", 2000, { id: "a" }))).not.toBe(songKey(cand("!!!", 2000, { id: "b" })));
+  });
+
+  it("strips version segments from the right only", () => {
+    expect(songKey(cand("Act I - Scene 2 - Remastered 2011", 2011))).toBe(songKey(cand("Act I - Scene 2", 1975)));
+    expect(songKey(cand("Act I - Scene 2", 1975))).not.toBe(songKey(cand("Act I - Scene 3", 1975)));
+  });
+
   it("keeps the earliest version of each song, in first-seen order", () => {
     const out = mergeVersions([
       cand("Come Together - Remastered 2009", 2009, { id: "remaster" }),
@@ -96,9 +114,11 @@ describe("songKey / mergeVersions", () => {
 describe("applyOriginalYears", () => {
   const years = new Map([["GBUM71029604", 1975]]);
 
+  const asked = (...isrcs: string[]) => new Set(isrcs);
+
   it("corrects to an earlier found year", () => {
     const c = cand("Bohemian Rhapsody - Remastered 2011", 2011, { isrc: "GBUM71029604" });
-    const { kept, corrected } = applyOriginalYears([c], years, true);
+    const { kept, corrected } = applyOriginalYears([c], years, asked("GBUM71029604"));
     expect(kept[0].card.year).toBe(1975);
     expect(corrected).toBe(1);
     expect(c.card.year).toBe(2011); // input untouched
@@ -106,13 +126,13 @@ describe("applyOriginalYears", () => {
 
   it("never moves a year later", () => {
     const c = cand("Song", 1970, { isrc: "GBUM71029604" });
-    expect(applyOriginalYears([c], years, true).kept[0].card.year).toBe(1970);
+    expect(applyOriginalYears([c], years, asked("GBUM71029604")).kept[0].card.year).toBe(1970);
   });
 
-  it("drops unconfirmed re-releases only when the lookup ran", () => {
+  it("drops unconfirmed re-releases only when their ISRC was actually checked", () => {
     const suspect = cand("Song - Remastered", 2011, { isrc: "USXXX0000001" });
     const ok = cand("Other", 1999, { isrc: "USXXX0000002" });
-    expect(applyOriginalYears([suspect, ok], years, true)).toMatchObject({ dropped: 1 });
-    expect(applyOriginalYears([suspect, ok], years, false).kept).toHaveLength(2);
+    expect(applyOriginalYears([suspect, ok], years, asked("USXXX0000001", "USXXX0000002"))).toMatchObject({ dropped: 1 });
+    expect(applyOriginalYears([suspect, ok], years, asked()).kept).toHaveLength(2);
   });
 });

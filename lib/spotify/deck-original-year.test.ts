@@ -22,7 +22,7 @@ describe("finishDeck with original years", () => {
     const plain = cand("p", "Plain", 1999);
     const lookupYears = vi.fn(async () => ({
       years: new Map([[remaster.isrc!, 1975]]),
-      reachable: true,
+      answered: new Set([remaster.isrc!, unconfirmed.isrc!, plain.isrc!]),
     }));
     const deck = await finishDeck([remaster, unconfirmed, live, plain], {
       originalYear: true,

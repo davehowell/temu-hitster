@@ -26,6 +26,7 @@ import { applyOriginalYears, classify, mergeVersions } from "./year";
 export interface DeckProgress {
   stage: string;
   count: number;
+  detail?: string; // extra note for the host, e.g. "12 years corrected"
 }
 
 export interface FinishOptions {
@@ -84,32 +85,33 @@ export async function finishDeck(
     console.log(`[hitster] deck after diversity caps: ${candidates.length}`);
   }
 
-  let readyStage = "Deck ready";
+  let readyDetail: string | undefined;
   if (originalYear) {
     // After the caps, so we only look up what will actually be dealt
     // (MusicBrainz asks for about one request a second).
     const isrcs = candidates.flatMap((c) => (c.isrc ? [c.isrc] : []));
     const lookup = opts.lookupYears ?? lookupFirstReleaseYears;
-    const { years, reachable } = await lookup(isrcs, {
+    const { years, answered } = await lookup(isrcs, {
       onProgress: (done, total) =>
         onProgress?.({
           stage: `Checking original release years (${done}/${total})`,
           count: candidates.length,
         }),
     });
-    const { kept, corrected, dropped } = applyOriginalYears(candidates, years, reachable);
+    const { kept, corrected, dropped } = applyOriginalYears(candidates, years, answered);
     candidates = kept;
+    const unchecked = new Set(isrcs.map((x) => x.toUpperCase()).filter((x) => !answered.has(x))).size;
     console.log(
-      `[hitster] original-year: ${corrected} corrected, ${dropped} unconfirmed re-releases dropped` +
-        (reachable ? "" : " (MusicBrainz unreachable — Spotify years kept)"),
+      `[hitster] original-year: ${corrected} corrected, ${dropped} unconfirmed re-releases dropped, ${unchecked} not checked`,
     );
-    readyStage = reachable
-      ? `Deck ready — ${corrected} ${corrected === 1 ? "year" : "years"} corrected`
-      : "Deck ready (couldn't reach MusicBrainz — using Spotify's years)";
+    readyDetail =
+      answered.size === 0 && isrcs.length > 0
+        ? "Couldn't reach MusicBrainz — using Spotify's years"
+        : `${corrected} ${corrected === 1 ? "year" : "years"} corrected to the original release`;
   }
 
   const deck = candidates.map((c) => c.card);
-  onProgress?.({ stage: readyStage, count: deck.length });
+  onProgress?.({ stage: "Deck ready", count: deck.length, detail: readyDetail });
   return deck;
 }
 
