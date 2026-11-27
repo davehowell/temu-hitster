@@ -125,7 +125,9 @@ export async function artistTopTracks(
 // new Development Mode apps, Feb 2026): search the artist's tracks. Search is
 // capped at 10 results; keep only tracks where they're the primary artist.
 export async function searchArtistTracks(artist: ArtistRef): Promise<SpotifyTrack[]> {
-  const q = encodeURIComponent(`artist:"${artist.name.replace(/"/g, "")}"`);
+  const name = (artist.name ?? "").replace(/"/g, "").trim();
+  if (!name) return [];
+  const q = encodeURIComponent(`artist:"${name}"`);
   const data = await api<{ tracks?: { items: SpotifyTrack[] } }>(
     `/search?type=track&limit=10&q=${q}`,
   );

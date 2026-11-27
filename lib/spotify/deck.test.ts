@@ -68,6 +68,25 @@ describe("buildDeck on a Development Mode app", () => {
     expect(deck.map((c) => c.trackId).sort()).toEqual(["top1", "tt-a1", "tt-a2"]);
   });
 
+  it("treats a lone 404 as one odd artist, not a removed endpoint", async () => {
+    m.topArtists.mockResolvedValue([
+      { id: "a1", name: "One" },
+      { id: "a2", name: "Two" },
+      { id: "a3", name: "Three" },
+    ]);
+    m.artistTopTracks
+      .mockRejectedValueOnce(new SpotifyApiError(404, "/artists/a1/top-tracks", ""))
+      .mockResolvedValueOnce([t("tt-a2", "a2", 1977)])
+      .mockResolvedValueOnce([t("tt-a3", "a3", 1978)]);
+    m.searchArtistTracks.mockImplementation(async (a) => [t(`s-${a.id}`, a.id, 1985)]);
+
+    const deck = await buildDeck();
+
+    expect(m.artistTopTracks).toHaveBeenCalledTimes(3);
+    expect(m.searchArtistTracks).toHaveBeenCalledTimes(1); // just for a1
+    expect(deck.map((c) => c.trackId).sort()).toEqual(["s-a1", "top1", "tt-a2", "tt-a3"]);
+  });
+
   it("doesn't switch to search on a transient failure", async () => {
     m.artistTopTracks
       .mockRejectedValueOnce(new SpotifyApiError(500, "/artists/a1/top-tracks", ""))
