@@ -78,7 +78,7 @@ export default function HostPage() {
       try {
         const seat = JSON.parse(localStorage.getItem(HOST_PLAYS_KEY) ?? "null");
         if (seat && typeof seat.on === "boolean") {
-          setHostSeat({ on: seat.on, name: String(seat.name ?? "") });
+          setHostSeat({ on: seat.on, name: String(seat.name ?? "").slice(0, 20) });
         }
       } catch {
         /* ignore a corrupt value */
@@ -88,7 +88,11 @@ export default function HostPage() {
 
   function updateHostSeat(seat: HostSeat) {
     setHostSeat(seat);
-    localStorage.setItem(HOST_PLAYS_KEY, JSON.stringify(seat));
+    try {
+      localStorage.setItem(HOST_PLAYS_KEY, JSON.stringify(seat));
+    } catch {
+      /* storage full/blocked: the choice just isn't remembered */
+    }
   }
 
   function closeRoom() {
@@ -172,9 +176,10 @@ export default function HostPage() {
   // rethrows them for callers that need to know (e.g. TurnPanel).
   async function djStrict(fn: (g: GameState, deck: Map<string, Card>) => GameState) {
     const g = current();
-    if (!g || !code) return;
+    if (!g || !code) throw new Error("The game isn't loaded yet.");
     try {
       await save(fn(g, loadDeckMap(code)));
+      setError(null);
     } catch (e) {
       setError(String(e));
       throw e;
@@ -185,11 +190,14 @@ export default function HostPage() {
     await djStrict(fn).catch(() => {});
   }
 
-  // The host's own moves when they also play (FEATURE_HOST_PLAYS).
-  const hostLock = (index: number, bet: TitleArtistBet | null) =>
-    djStrict((g) => lockPlacement(g, g.hostId, index, bet));
-  const hostChallenge = (index: number) =>
-    djStrict((g) => submitChallenge(g, g.hostId, index));
+  // The host's own moves when they also play (FEATURE_HOST_PLAYS). `token`
+  // is the round the panel was showing; a tap that lands after the round
+  // moved on is ignored rather than applied to the new round.
+  const sameRound = (g: GameState, token: string) => g.round?.token === token;
+  const hostLock = (token: string, index: number, bet: TitleArtistBet | null) =>
+    djStrict((g) => (sameRound(g, token) ? lockPlacement(g, g.hostId, index, bet) : g));
+  const hostChallenge = (token: string, index: number) =>
+    djStrict((g) => (sameRound(g, token) ? submitChallenge(g, g.hostId, index) : g));
 
   async function playMystery() {
     if (!game?.round || !code || !deviceId) {
@@ -515,8 +523,8 @@ function DjBoard({
   onNext: () => void;
   onClose: () => void;
   // The host's own moves, when the host is also a player.
-  onHostLock: (index: number, bet: TitleArtistBet | null) => Promise<void>;
-  onHostChallenge: (index: number) => Promise<void>;
+  onHostLock: (token: string, index: number, bet: TitleArtistBet | null) => Promise<void>;
+  onHostChallenge: (token: string, index: number) => Promise<void>;
   playing: boolean;
   playBusy: boolean;
   error: string | null;
@@ -633,8 +641,8 @@ function DjBoard({
           key={round.token}
           game={game}
           myId={game.hostId}
-          onLock={onHostLock}
-          onChallenge={onHostChallenge}
+          onLock={(i, bet) => onHostLock(round.token, i, bet)}
+          onChallenge={(i) => onHostChallenge(round.token, i)}
         />
       )}
 

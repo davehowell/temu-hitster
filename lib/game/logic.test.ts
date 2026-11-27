@@ -9,7 +9,7 @@ import {
   turnMode,
 } from "./logic";
 import { card, deckOf, lobby } from "./fixtures.test-util";
-import { lockPlacement, startGame, submitChallenge, computeReveal } from "./actions";
+import { commitAndNext, lockPlacement, startGame, submitChallenge, computeReveal } from "./actions";
 
 describe("isPlacementCorrect", () => {
   const tl = [card("a", 1980), card("b", 1990), card("c", 2000)];
@@ -161,5 +161,8 @@ describe("addHostPlayer", () => {
     expect(turnMode(g, "host")).toBe("place");
     const r = computeReveal(lockPlacement(g, "host", 1, null), deckOf(deck));
     expect(r.round?.reveal?.keptBy).toBe("host");
+    const next = commitAndNext(r);
+    expect(next.round?.activePlayerId).toBe("host");
+    expect(next.round?.token).toBe("x");
   });
 });
