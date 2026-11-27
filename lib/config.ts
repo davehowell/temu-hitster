@@ -18,6 +18,21 @@ export const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? ""
 
 // Scopes: top-read for the deck, streaming + playback for full-track playback,
 // read-email/private are required by the Web Playback SDK to identify the user.
+// --- Feature flags (build-time; "1" = on). Each must be a literal
+// process.env.NEXT_PUBLIC_* read so Next inlines it into the client bundle.
+// Build the deck from one of the host's own playlists.
+export const FEATURE_PLAYLIST_DECK = process.env.NEXT_PUBLIC_FEATURE_PLAYLIST_DECK === "1";
+// Host can also join the game as a player.
+export const FEATURE_HOST_PLAYS = process.env.NEXT_PUBLIC_FEATURE_HOST_PLAYS === "1";
+// Solo mode: the host plays alone; the game stays on this device.
+export const FEATURE_SOLO = process.env.NEXT_PUBLIC_FEATURE_SOLO === "1";
+// Use original release years: drop remixes/live versions, look up the first
+// release year of remasters/compilations (MusicBrainz), merge duplicates.
+export const FEATURE_ORIGINAL_YEAR = process.env.NEXT_PUBLIC_FEATURE_ORIGINAL_YEAR === "1";
+
+// Extra scopes the playlist deck needs (only requested when it's on).
+export const PLAYLIST_SCOPES = ["playlist-read-private", "playlist-read-collaborative"];
+
 export const SPOTIFY_SCOPES = [
   "user-top-read",
   "user-read-recently-played",
@@ -27,17 +42,8 @@ export const SPOTIFY_SCOPES = [
   "user-read-private",
   "user-modify-playback-state",
   "user-read-playback-state",
+  ...(FEATURE_PLAYLIST_DECK ? PLAYLIST_SCOPES : []),
 ].join(" ");
-
-// --- Feature flags (build-time; "1" = on). Each must be a literal
-// process.env.NEXT_PUBLIC_* read so Next inlines it into the client bundle.
-// Host can also join the game as a player.
-export const FEATURE_HOST_PLAYS = process.env.NEXT_PUBLIC_FEATURE_HOST_PLAYS === "1";
-// Solo mode: the host plays alone; the game stays on this device.
-export const FEATURE_SOLO = process.env.NEXT_PUBLIC_FEATURE_SOLO === "1";
-// Use original release years: drop remixes/live versions, look up the first
-// release year of remasters/compilations (MusicBrainz), merge duplicates.
-export const FEATURE_ORIGINAL_YEAR = process.env.NEXT_PUBLIC_FEATURE_ORIGINAL_YEAR === "1";
 
 export const WINNING_CARD_COUNT = 10;
 export const STARTING_TOKENS = 2;
