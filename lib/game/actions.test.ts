@@ -64,6 +64,12 @@ describe("lockPlacement", () => {
     expect(locked.round?.proposedIndex).toBe(1);
     expect(locked.round?.bettingTitleArtist).toBe(true);
   });
+
+  it("can't re-lock once locked (e.g. a double tap)", () => {
+    const { g, active } = twoPlayerGame();
+    const once = lockPlacement(g, active, 1, null);
+    expect(lockPlacement(once, active, 0, null).round?.proposedIndex).toBe(1);
+  });
 });
 
 describe("submitChallenge", () => {

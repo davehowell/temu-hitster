@@ -2,12 +2,7 @@
 // assembly (filtering, diversity, ordering) lives in ./deck.ts.
 import { getAccessToken } from "./auth";
 import { SpotifyApiError } from "./errors";
-import {
-  trackToCandidate,
-  type Candidate,
-  type SpotifyImage,
-  type SpotifyTrack,
-} from "./candidate";
+import type { SpotifyImage, SpotifyTrack } from "./candidate";
 
 const API = "https://api.spotify.com/v1";
 
@@ -66,38 +61,32 @@ export async function getProfile(): Promise<SpotifyProfile> {
   return api<SpotifyProfile>("/me");
 }
 
-function candidates(tracks: (SpotifyTrack | null | undefined)[]): Candidate[] {
-  return tracks
-    .map((t) => trackToCandidate(t))
-    .filter((c): c is Candidate => c !== null);
-}
-
-export async function topTracks(range: string): Promise<Candidate[]> {
+export async function topTracks(range: string): Promise<SpotifyTrack[]> {
   const data = await api<{ items: SpotifyTrack[] }>(
     `/me/top/tracks?time_range=${range}&limit=50`,
   );
-  return candidates(data.items);
+  return data.items ?? [];
 }
 
 // The host's actively-saved library — the best source of "real music they chose".
-export async function savedTracks(pages = 2): Promise<Candidate[]> {
-  const out: Candidate[] = [];
+export async function savedTracks(pages = 2): Promise<SpotifyTrack[]> {
+  const out: SpotifyTrack[] = [];
   for (let p = 0; p < pages; p++) {
     const data = await api<{ items: { track: SpotifyTrack }[] }>(
       `/me/tracks?limit=50&offset=${p * 50}`,
     );
     if (!data.items?.length) break;
-    out.push(...candidates(data.items.map((it) => it.track)));
+    out.push(...data.items.map((it) => it.track));
   }
   return out;
 }
 
 // The last 50 plays. Spotify caps this hard — there's no "full history" endpoint.
-export async function recentlyPlayed(): Promise<Candidate[]> {
+export async function recentlyPlayed(): Promise<SpotifyTrack[]> {
   const data = await api<{ items: { track: SpotifyTrack }[] }>(
     "/me/player/recently-played?limit=50",
   );
-  return candidates((data.items ?? []).map((it) => it.track));
+  return (data.items ?? []).map((it) => it.track);
 }
 
 export async function topArtistIds(range: string, limit: number): Promise<string[]> {
@@ -112,9 +101,9 @@ export async function topArtistIds(range: string, limit: number): Promise<string
 export async function artistTopTracks(
   artistId: string,
   market: string,
-): Promise<Candidate[]> {
+): Promise<SpotifyTrack[]> {
   const data = await api<{ tracks: SpotifyTrack[] }>(
     `/artists/${artistId}/top-tracks?market=${market}`,
   );
-  return candidates(data.tracks ?? []);
+  return data.tracks ?? [];
 }

@@ -87,7 +87,8 @@ export function activePlayer(state: GameState): Player | undefined {
 // What the given player can actively do this round:
 //   "place"     — it's their turn and they haven't locked a gap yet
 //   "challenge" — someone else locked a gap and they can spend a token to contest
-//   null        — nothing to act on (watching, waiting, or reveal shown)
+//   null        — nothing to act on (watching, waiting, or reveal shown —
+//                 a reveal only exists once the active player has locked)
 export type TurnMode = "place" | "challenge" | null;
 
 export function turnMode(state: GameState, playerId: string): TurnMode {

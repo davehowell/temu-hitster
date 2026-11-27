@@ -15,9 +15,12 @@ export class SpotifyApiError extends Error {
   }
 }
 
-// True when Spotify says this endpoint isn't available to this app/user
-// (removed for Development Mode apps, or not permitted), as opposed to a
-// transient failure.
+// For *data* endpoints: true when Spotify says the endpoint isn't available
+// to this app (e.g. removed for Development Mode apps), so the caller should
+// fall back or skip. Not for player endpoints, where 403/404 mean "not
+// Premium" / "no active device" rather than a missing endpoint.
 export function isUnavailable(e: unknown): boolean {
-  return e instanceof SpotifyApiError && (e.status === 403 || e.status === 404);
+  if (!(e instanceof SpotifyApiError)) return false;
+  if (e.path.startsWith("/me/player")) return false;
+  return e.status === 403 || e.status === 404;
 }

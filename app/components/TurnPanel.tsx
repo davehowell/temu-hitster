@@ -32,6 +32,7 @@ export function TurnPanel({
   const [guessArtist, setGuessArtist] = useState("");
   const [challengeGap, setChallengeGap] = useState<number | null>(null);
   const [challengeOpen, setChallengeOpen] = useState(false);
+  const [busy, setBusy] = useState(false); // a write is in flight: no double taps
 
   const mode = turnMode(game, myId);
   const me = playerById(game, myId);
@@ -42,21 +43,27 @@ export function TurnPanel({
   async function lockIn() {
     if (selectedGap === null) return;
     const bet = betting ? { title: guessTitle, artist: guessArtist } : null;
+    setBusy(true);
     try {
       await onLock(selectedGap, bet);
     } catch {
       /* the parent reports the error */
+    } finally {
+      setBusy(false);
     }
   }
 
   async function challenge() {
     if (challengeGap === null) return;
+    setBusy(true);
     try {
       await onChallenge(challengeGap);
       setChallengeOpen(false);
       setChallengeGap(null);
     } catch {
       /* the parent reports the error */
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -101,7 +108,7 @@ export function TurnPanel({
             </div>
           )}
         </div>
-        <Button className="w-full" disabled={selectedGap === null} onClick={lockIn}>
+        <Button className="w-full" disabled={selectedGap === null || busy} onClick={lockIn}>
           {selectedGap === null ? "Pick a spot" : "Lock it in"}
         </Button>
       </Panel>
@@ -146,7 +153,11 @@ export function TurnPanel({
             >
               Cancel
             </Button>
-            <Button className="flex-1" disabled={challengeGap === null} onClick={challenge}>
+            <Button
+              className="flex-1"
+              disabled={challengeGap === null || busy}
+              onClick={challenge}
+            >
               Steal (−1🪙)
             </Button>
           </div>

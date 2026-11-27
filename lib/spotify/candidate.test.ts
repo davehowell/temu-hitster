@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   applyDiversityCaps,
+  dedupeEarliest,
   genreIsBlocked,
   shuffleInPlace,
+  toCandidates,
   trackToCandidate,
   type Candidate,
   type SpotifyTrack,
@@ -92,5 +94,24 @@ describe("shuffleInPlace", () => {
     let seed = 1;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     expect([...shuffleInPlace([...xs], rnd)].sort()).toEqual(xs);
+  });
+});
+
+describe("toCandidates / dedupeEarliest", () => {
+  it("can skip the text filter for curated sources", () => {
+    const sleepy = track({ name: "Rain Sounds for Sleep" });
+    expect(toCandidates([sleepy])).toHaveLength(0);
+    expect(toCandidates([sleepy], { textFilter: false })).toHaveLength(1);
+  });
+
+  it("keeps the earliest year per track id, in first-seen order", () => {
+    const a = trackToCandidate(track({ id: "a", date: "2011" }))!;
+    const b = trackToCandidate(track({ id: "b", date: "1990" }))!;
+    const aOld = trackToCandidate(track({ id: "a", date: "1975" }))!;
+    const out = dedupeEarliest([a, b, aOld]);
+    expect(out.map((c) => [c.card.trackId, c.card.year])).toEqual([
+      ["a", 1975],
+      ["b", 1990],
+    ]);
   });
 });

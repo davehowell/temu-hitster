@@ -12,9 +12,12 @@ import {
 } from "./api";
 import {
   applyDiversityCaps,
+  dedupeEarliest,
   genreIsBlocked,
   shuffleInPlace,
+  toCandidates,
   type Candidate,
+  type SpotifyTrack,
 } from "./candidate";
 
 export interface DeckProgress {
@@ -41,7 +44,10 @@ export async function finishDeck(
   if (opts.genreFilter ?? true) {
     // Genre filter: drop tracks whose primary artist is a sleep/lo-fi/noise act.
     onProgress?.({ stage: "Filtering out sleep & lo-fi", count: candidates.length });
-    const uniqueArtistIds = [...new Set(candidates.flatMap((c) => c.artistIds))];
+    // Only the primary artist is checked, so only look those up.
+    const uniqueArtistIds = [
+      ...new Set(candidates.map((c) => c.artistIds[0]).filter(Boolean)),
+    ];
     const genresById = await fetchArtistGenres(uniqueArtistIds);
     candidates = candidates.filter((c) => {
       const primary = c.artistIds[0];
@@ -83,15 +89,10 @@ export async function buildDeck(
   const artistCount = opts.artists ?? 20;
   const market = opts.market || "US";
 
-  const byTrackId = new Map<string, Candidate>();
-  const add = (cands: Candidate[]) => {
-    for (const c of cands) {
-      const existing = byTrackId.get(c.card.trackId);
-      // Keep the earliest year we've seen for a track (closest to original release).
-      if (!existing || c.card.year < existing.card.year) {
-        byTrackId.set(c.card.trackId, c);
-      }
-    }
+  // Earliest year per track id wins (closest to the original release).
+  let pool: Candidate[] = [];
+  const add = (tracks: SpotifyTrack[]) => {
+    pool = dedupeEarliest([...pool, ...toCandidates(tracks)]);
   };
 
   onProgress?.({ stage: "Reading your top tracks", count: 0 });
@@ -101,23 +102,23 @@ export async function buildDeck(
     } catch {
       /* one range failing shouldn't sink the deck */
     }
-    onProgress?.({ stage: "Reading your top tracks", count: byTrackId.size });
+    onProgress?.({ stage: "Reading your top tracks", count: pool.length });
   }
 
-  onProgress?.({ stage: "Reading your saved songs", count: byTrackId.size });
+  onProgress?.({ stage: "Reading your saved songs", count: pool.length });
   try {
     add(await savedTracks(4));
   } catch {
     /* library may be empty or unauthorised */
   }
 
-  onProgress?.({ stage: "Reading recently played", count: byTrackId.size });
+  onProgress?.({ stage: "Reading recently played", count: pool.length });
   try {
     add(await recentlyPlayed());
   } catch {
     /* recently-played may be unavailable */
   }
-  console.log(`[hitster] after top + saved + recent tracks: ${byTrackId.size}`);
+  console.log(`[hitster] after top + saved + recent tracks: ${pool.length}`);
 
   // Distinct artists across two time ranges — more artists = more catalogue.
   const artistIdSet = new Set<string>();
@@ -132,7 +133,7 @@ export async function buildDeck(
   for (let i = 0; i < artistIds.length; i++) {
     onProgress?.({
       stage: `Pulling top artists' hits (${i + 1}/${artistIds.length})`,
-      count: byTrackId.size,
+      count: pool.length,
     });
     try {
       add(await artistTopTracks(artistIds[i], market));
@@ -142,7 +143,7 @@ export async function buildDeck(
   }
 
   return finishDeck(
-    [...byTrackId.values()],
+    pool,
     { maxPerAlbum: opts.maxPerAlbum, maxPerArtist: opts.maxPerArtist },
     onProgress,
   );

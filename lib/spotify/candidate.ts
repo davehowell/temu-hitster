@@ -98,16 +98,24 @@ export function toCandidate(
 // Map a track to a candidate, or null when it can't (or shouldn't) be a card.
 // `keepCompilations` lets a later stage judge compilations itself (e.g. by
 // looking up the original year) instead of dropping them here.
+export interface MapOptions {
+  keepCompilations?: boolean; // default false: compilations are dropped
+  textFilter?: boolean; // default true: drop sleep/noise/lo-fi by text
+}
+
 export function trackToCandidate(
   t: SpotifyTrack | null | undefined,
-  opts: { keepCompilations?: boolean } = {},
+  opts: MapOptions = {},
 ): Candidate | null {
   if (!t?.id || !t.album?.release_date) return null;
   if (t.is_local || (t.type && t.type !== "track")) return null;
   // Compilations/greatest-hits report the reissue year, not the song's. Skip
   // them — the track usually survives via its original album (earliest-year dedup).
   if (!opts.keepCompilations && t.album.album_type === "compilation") return null;
-  if (textIsBlocked(t.name, t.artists.map((a) => a.name).join(" "), t.album.name)) {
+  if (
+    (opts.textFilter ?? true) &&
+    textIsBlocked(t.name, t.artists.map((a) => a.name).join(" "), t.album.name)
+  ) {
     return null;
   }
   return toCandidate(
@@ -115,6 +123,28 @@ export function trackToCandidate(
     t.album.images?.[2]?.url ?? t.album.images?.[0]?.url,
     yearOf(t.album.release_date),
   );
+}
+
+export function toCandidates(
+  tracks: (SpotifyTrack | null | undefined)[],
+  opts: MapOptions = {},
+): Candidate[] {
+  return tracks
+    .map((t) => trackToCandidate(t, opts))
+    .filter((c): c is Candidate => c !== null);
+}
+
+// Merge candidates for the same track id, keeping the earliest year seen
+// (closest to the original release). Preserves first-seen order.
+export function dedupeEarliest(candidates: Candidate[]): Candidate[] {
+  const byTrackId = new Map<string, Candidate>();
+  for (const c of candidates) {
+    const existing = byTrackId.get(c.card.trackId);
+    if (!existing || c.card.year < existing.card.year) {
+      byTrackId.set(c.card.trackId, c);
+    }
+  }
+  return [...byTrackId.values()];
 }
 
 // Fisher–Yates, in place. `random` is injectable for tests.
