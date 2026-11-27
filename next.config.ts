@@ -1,11 +1,12 @@
 import type { NextConfig } from "next";
 
 // STATIC_EXPORT=1 builds a plain static site (out/) for hosts like GitHub
-// Pages. Optionally served under a sub-path via NEXT_PUBLIC_BASE_PATH (e.g.
-// "/temu-hitster"). The app is fully client-side, so nothing is lost; the
-// export just can't use Partial Prerendering, so those flags are off for it.
+// Pages. The app is fully client-side, so nothing is lost; the export just
+// can't use Partial Prerendering, so those flags are off for it.
+// NEXT_PUBLIC_BASE_PATH (e.g. "/temu-hitster") serves the app under a
+// sub-path in any mode; lib/config.ts withBase() reads the same variable.
 const staticExport = process.env.STATIC_EXPORT === "1";
-const basePath = process.env.NEXT_PUBLIC_BASE_PATH || undefined;
+const basePath = (process.env.NEXT_PUBLIC_BASE_PATH ?? "").replace(/\/+$/, "") || undefined;
 
 const nextConfig: NextConfig = {
   /* config options here */
@@ -15,9 +16,8 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   cacheComponents: !staticExport,
   partialPrefetching: !staticExport,
-  ...(staticExport
-    ? { output: "export" as const, basePath, images: { unoptimized: true } }
-    : {}),
+  ...(basePath ? { basePath } : {}),
+  ...(staticExport ? { output: "export" as const, images: { unoptimized: true } } : {}),
   turbopack: {
     rules: {
       "*.css": {

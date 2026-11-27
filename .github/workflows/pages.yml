@@ -50,8 +50,12 @@ jobs:
         env:
           VARS_JSON: ${{ toJSON(vars) }}
         run: |
+          # Multiline-safe $GITHUB_ENV entries (KEY<<DELIM ... DELIM).
+          delim="EOF_$(openssl rand -hex 8)"
           echo "$VARS_JSON" \
-            | jq -r 'to_entries[] | select(.key | startswith("NEXT_PUBLIC_")) | "\(.key)=\(.value)"' \
+            | jq -r --arg d "$delim" 'to_entries[]
+                | select(.key | test("^NEXT_PUBLIC_[A-Z0-9_]+$"))
+                | "\(.key)<<\($d)\n\(.value)\n\($d)"' \
             >> "$GITHUB_ENV"
 
       - name: Build static export
@@ -62,6 +66,10 @@ jobs:
           export NEXT_PUBLIC_BASE_PATH="${{ steps.pages.outputs.base_path }}"
           export NEXT_PUBLIC_SPOTIFY_REDIRECT_URI="${{ steps.pages.outputs.base_url }}/callback"
           echo "Spotify redirect URI (must be registered in the Spotify app): $NEXT_PUBLIC_SPOTIFY_REDIRECT_URI"
+          # A deploy without these still works (and says what's missing), but
+          # can't host a game — flag it on the run summary.
+          [ -n "$NEXT_PUBLIC_SPOTIFY_CLIENT_ID" ] || echo "::warning::NEXT_PUBLIC_SPOTIFY_CLIENT_ID is not set — Spotify login is disabled on this deploy."
+          { [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]; } || echo "::warning::NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY are not set — multiplayer rooms won't work on this deploy."
           npm run build
 
       - name: Write build-info.json
@@ -72,6 +80,7 @@ jobs:
               .filter(([k]) => k.startsWith("NEXT_PUBLIC_FEATURE_")).sort());
             const info = {
               commit: env.GITHUB_SHA,
+              run: `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`,
               builtAt: new Date().toISOString(),
               redirectUri: "${{ steps.pages.outputs.base_url }}/callback",
               spotifyConfigured: Boolean(env.NEXT_PUBLIC_SPOTIFY_CLIENT_ID),
@@ -104,7 +113,8 @@ jobs:
           base="${URL%/}"
           check() {
             for i in 1 2 3 4 5 6; do
-              if curl -fsS -o /dev/null "$base$1"; then echo "ok  $1"; return 0; fi
+              # -L: a redirect that ends in a 404 must fail, not pass.
+              if curl -fsSL -o /dev/null "$base$1"; then echo "ok  $1"; return 0; fi
               sleep 10
             done
             echo "FAIL $1"; return 1
@@ -112,6 +122,14 @@ jobs:
           check "/"
           check "/host"
           check "/callback?code=smoke"
+          check "/join?code=SMOKE"
           check "/play?code=SMOKE"
-          check "/build-info.json"
+          # Wait until the live build-info.json is *this* run's, not an older deploy.
+          want="${{ github.run_id }}-${{ github.run_attempt }}"
+          for i in $(seq 1 12); do
+            got=$(curl -fsSL "$base/build-info.json?run=$want" | jq -r .run || true)
+            if [ "$got" = "$want" ]; then echo "ok  build-info.json is run $want"; break; fi
+            echo "waiting for run $want (live: ${got:-none})"; sleep 10
+          done
+          [ "$got" = "$want" ] || { echo "FAIL live site is not this run"; exit 1; }
           curl -fsS "$base/build-info.json"
