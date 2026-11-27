@@ -327,10 +327,15 @@ export default function HostPage() {
       <Panel className="space-y-3">
         <div className="font-semibold">1. Build your deck</div>
         {deck ? (
-          <p className="text-sm text-accent">✓ {deck.length} songs ready</p>
+          <>
+            <p className="text-sm text-accent">✓ {deck.length} songs ready</p>
+            {progress && progress.stage !== "Deck ready" && (
+              <p className="text-xs text-white/50">{progress.stage.replace(/^Deck ready\s*/, "")}</p>
+            )}
+          </>
         ) : (
           <>
-            <Button className="w-full" onClick={handleBuildDeck} disabled={!!progress && progress.stage !== "Deck ready"}>
+            <Button className="w-full" onClick={handleBuildDeck} disabled={!!progress && !progress.stage.startsWith("Deck ready")}>
               {progress ? progress.stage : "Build my deck from Spotify"}
             </Button>
             {progress && (

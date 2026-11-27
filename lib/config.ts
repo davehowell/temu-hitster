@@ -21,5 +21,11 @@ export const SPOTIFY_SCOPES = [
   "user-read-playback-state",
 ].join(" ");
 
+// --- Feature flags (build-time; "1" = on). Each must be a literal
+// process.env.NEXT_PUBLIC_* read so Next inlines it into the client bundle.
+// Use original release years: drop remixes/live versions, look up the first
+// release year of remasters/compilations (MusicBrainz), merge duplicates.
+export const FEATURE_ORIGINAL_YEAR = process.env.NEXT_PUBLIC_FEATURE_ORIGINAL_YEAR === "1";
+
 export const WINNING_CARD_COUNT = 10;
 export const STARTING_TOKENS = 2;
