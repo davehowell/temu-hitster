@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/app/components/ui";
-import { loadGame, saveGame } from "@/lib/game/rooms";
+import { updateGame } from "@/lib/game/rooms";
 import { getPlayerId } from "@/lib/game/identity";
 import { makePlayer } from "@/lib/game/logic";
 import { STARTING_TOKENS } from "@/lib/config";
@@ -29,16 +29,16 @@ export default function JoinPage() {
     }
     setBusy(true);
     try {
-      const game = await loadGame(roomCode);
-      if (!game) throw new Error("No game with that code.");
-      if (game.status !== "lobby") throw new Error("That game has already started.");
       const id = getPlayerId();
-      if (!game.players.some((p) => p.id === id)) {
-        game.players.push(
-          makePlayer(id, playerName, false, game.players.length, STARTING_TOKENS),
-        );
-        await saveGame(game);
-      }
+      // Re-read and retry rather than overwrite someone joining at the same time.
+      const game = await updateGame(roomCode, (g) => {
+        if (g.players.some((p) => p.id === id)) return null; // already in
+        if (g.status !== "lobby") throw new Error("That game has already started.");
+        const next = structuredClone(g);
+        next.players.push(makePlayer(id, playerName, false, next.players.length, STARTING_TOKENS));
+        return next;
+      });
+      if (!game) throw new Error("No game with that code.");
       router.replace(`/play?code=${roomCode}`);
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));

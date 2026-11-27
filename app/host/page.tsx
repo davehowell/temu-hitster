@@ -25,7 +25,7 @@ const IS_MOBILE =
   typeof navigator !== "undefined" &&
   /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 import { getPlayerId } from "@/lib/game/identity";
-import { generateCode, createGame } from "@/lib/game/rooms";
+import { generateCode, createGame, updateGame } from "@/lib/game/rooms";
 import { useHostGame } from "@/lib/game/useHostGame";
 import {
   adjustYear,
@@ -147,6 +147,19 @@ export default function HostPage() {
     if (!g || !code) return;
     try {
       await save(fn(g, loadDeckMap(code)));
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  // Start from the freshest lobby, so a player who joined a moment ago isn't
+  // dropped by a start based on an older snapshot.
+  async function startRoom() {
+    if (!code) return;
+    setError(null);
+    try {
+      const deckMap = loadDeckMap(code);
+      await updateGame(code, (g) => (g.status === "lobby" ? startGame(g, deckMap) : null));
     } catch (e) {
       setError(String(e));
     }
@@ -282,7 +295,7 @@ export default function HostPage() {
         <Button
           className="w-full"
           disabled={game.players.length < 1 || !deviceId}
-          onClick={() => dj((g, d) => startGame(g, d))}
+          onClick={startRoom}
         >
           {game.players.length < 1
             ? "Waiting for a player to join"
