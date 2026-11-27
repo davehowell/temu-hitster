@@ -7,9 +7,12 @@ import {
   fetchArtistGenres,
   recentlyPlayed,
   savedTracks,
-  topArtistIds,
+  searchArtistTracks,
+  topArtists,
   topTracks,
+  type ArtistRef,
 } from "./api";
+import { isUnavailable, type SpotifyApiError } from "./errors";
 import {
   applyDiversityCaps,
   dedupeEarliest,
@@ -121,22 +124,43 @@ export async function buildDeck(
   console.log(`[hitster] after top + saved + recent tracks: ${pool.length}`);
 
   // Distinct artists across two time ranges — more artists = more catalogue.
-  const artistIdSet = new Set<string>();
+  const artistsById = new Map<string, ArtistRef>();
   for (const range of ["long_term", "medium_term"]) {
     try {
-      for (const id of await topArtistIds(range, artistCount)) artistIdSet.add(id);
+      for (const a of await topArtists(range, artistCount)) {
+        if (!artistsById.has(a.id)) artistsById.set(a.id, a);
+      }
     } catch {
       /* skip a failed range */
     }
   }
-  const artistIds = [...artistIdSet].slice(0, artistCount);
-  for (let i = 0; i < artistIds.length; i++) {
+  const artists = [...artistsById.values()].slice(0, artistCount);
+  // Artist top-tracks was removed for new Development Mode apps; once it says
+  // so, use search for the rest instead of failing every artist. A 403 is
+  // decisive; a lone 404 could be one odd artist, so wait for two in a row.
+  let topTracksAvailable = true;
+  let consecutiveMissing = 0;
+  for (let i = 0; i < artists.length; i++) {
     onProgress?.({
-      stage: `Pulling top artists' hits (${i + 1}/${artistIds.length})`,
+      stage: `Pulling top artists' hits (${i + 1}/${artists.length})`,
       count: pool.length,
     });
     try {
-      add(await artistTopTracks(artistIds[i], market));
+      if (topTracksAvailable) {
+        try {
+          add(await artistTopTracks(artists[i].id, market));
+          consecutiveMissing = 0;
+          continue;
+        } catch (e) {
+          if (!isUnavailable(e)) throw e;
+          consecutiveMissing += 1;
+          if ((e as SpotifyApiError).status === 403 || consecutiveMissing >= 2) {
+            topTracksAvailable = false;
+            console.log("[hitster] artist top-tracks unavailable — using search instead");
+          }
+        }
+      }
+      add(await searchArtistTracks(artists[i]));
     } catch {
       // One flaky/rate-limited artist shouldn't sink the whole deck.
     }

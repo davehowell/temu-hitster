@@ -299,7 +299,9 @@ export default function HostPage() {
   }
 
   // Setup: build deck + pick device + create room.
-  const notPremium = profile && profile.product !== "premium";
+  // Spotify stopped returning `product` to new Development Mode apps (Feb
+  // 2026), so only warn when we actually know the account isn't Premium.
+  const notPremium = !!profile?.product && profile.product !== "premium";
   return (
     <div className="mx-auto w-full max-w-md space-y-6 p-6">
       <div className="flex items-center justify-between">
