@@ -546,7 +546,9 @@ function DjBoard({
   const round = game.round;
   const active = round ? playerById(game, round.activePlayerId) : null;
   const reveal = round?.reveal ?? null;
-  const hostIsPlayer = !!playerById(game, game.hostId);
+  // Gated, so a host who also joined via /join in this browser sees no
+  // change with the flag off.
+  const hostIsPlayer = FEATURE_HOST_PLAYS && !!playerById(game, game.hostId);
 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-4 p-4">
