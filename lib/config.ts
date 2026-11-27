@@ -33,6 +33,8 @@ export const SPOTIFY_SCOPES = [
 // process.env.NEXT_PUBLIC_* read so Next inlines it into the client bundle.
 // Host can also join the game as a player.
 export const FEATURE_HOST_PLAYS = process.env.NEXT_PUBLIC_FEATURE_HOST_PLAYS === "1";
+// Solo mode: the host plays alone; the game stays on this device.
+export const FEATURE_SOLO = process.env.NEXT_PUBLIC_FEATURE_SOLO === "1";
 
 export const WINNING_CARD_COUNT = 10;
 export const STARTING_TOKENS = 2;

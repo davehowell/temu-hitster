@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   Panel,
@@ -9,16 +9,23 @@ import {
   Timeline,
 } from "@/app/components/ui";
 import { TurnPanel, type TitleArtistBet } from "@/app/components/TurnPanel";
+import { SoloBoard } from "@/app/components/SoloBoard";
+import { YearOverride } from "@/app/components/YearOverride";
 import { beginLogin, isAuthed, logout } from "@/lib/spotify/auth";
 import { getProfile, type SpotifyProfile } from "@/lib/spotify/api";
 import { buildDeck, type DeckProgress } from "@/lib/spotify/deck";
 import {
   fadeAndPause,
   getDevices,
+  getRepeatState,
   initWebPlayer,
+  pause,
   playUri,
+  setRepeat,
   type Device,
+  type RepeatState,
 } from "@/lib/spotify/playback";
+import { SpotifyApiError } from "@/lib/spotify/errors";
 
 // The Web Playback SDK ("Use this tab") doesn't work in mobile browsers and
 // creates a phantom device that silently hijacks playback — hide it there.
@@ -38,11 +45,14 @@ import {
   startGame,
   submitChallenge,
 } from "@/lib/game/actions";
-import { addHostPlayer, playerById } from "@/lib/game/logic";
+import { addHostPlayer, makePlayer, playerById } from "@/lib/game/logic";
+import { SOLO_CODE, clearSolo, readSolo, soloIO, writeSolo } from "@/lib/game/localGame";
 import type { Card, GameState } from "@/lib/game/types";
 import {
   FEATURE_HOST_PLAYS,
+  FEATURE_SOLO,
   SPOTIFY_CLIENT_ID,
+  STARTING_TOKENS,
   WINNING_CARD_COUNT,
   withBase,
 } from "@/lib/config";
@@ -54,6 +64,25 @@ const HOST_PLAYS_KEY = "hitster.host.plays";
 interface HostSeat {
   on: boolean;
   name: string;
+}
+
+// The listener's own Spotify repeat setting, saved while solo mode loops
+// tracks, so it can be put back afterwards (even after a crash/reload).
+const SOLO_REPEAT_KEY = "hitster.solo.repeatBefore";
+// The device solo was last played on, preferred when resuming.
+const SOLO_DEVICE_KEY = "hitster.solo.device";
+
+// Put the listener's repeat setting back. Only forgets it once that worked
+// (e.g. Spotify may be inactive now; we'll try again next launch).
+async function restoreRepeat(deviceId?: string | null): Promise<void> {
+  const before = localStorage.getItem(SOLO_REPEAT_KEY) as RepeatState | null;
+  if (!before) return;
+  try {
+    await setRepeat(before, deviceId ?? undefined);
+    localStorage.removeItem(SOLO_REPEAT_KEY);
+  } catch {
+    /* keep the key for a later attempt */
+  }
 }
 
 export default function HostPage() {
@@ -68,8 +97,15 @@ export default function HostPage() {
   const [playing, setPlaying] = useState(false);
   const [playBusy, setPlayBusy] = useState(false);
   const [hostSeat, setHostSeat] = useState<HostSeat>({ on: false, name: "" });
+  const [playError, setPlayError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Solo actions in flight (start/next/pause), so double taps can't race.
+  const soloBusy = useRef(false);
+  // A repeat restore started by quitting; a new solo game waits for it.
+  const pendingRestore = useRef<Promise<void> | null>(null);
 
-  const { game, save, current } = useHostGame(code);
+  const solo = FEATURE_SOLO && code === SOLO_CODE;
+  const { game, save, current } = useHostGame(code, solo ? soloIO : undefined);
 
   useEffect(() => {
     const ok = isAuthed();
@@ -77,7 +113,19 @@ export default function HostPage() {
     if (ok) getProfile().then(setProfile).catch((e) => setError(String(e)));
     // Resume an in-progress room after a refresh / screen-lock (deck is still
     // in localStorage under hitster.deck.<code>).
-    const savedRoom = localStorage.getItem(HOST_ROOM_KEY);
+    let savedRoom = localStorage.getItem(HOST_ROOM_KEY);
+    if (savedRoom === SOLO_CODE) {
+      const saved = FEATURE_SOLO ? readSolo() : null;
+      const deckMissing = loadDeckMap(SOLO_CODE).size === 0;
+      if (!saved || saved === "invalid" || deckMissing) {
+        if (saved === "invalid" || (saved && deckMissing)) {
+          setNotice("The saved solo game couldn't be resumed, so it was reset.");
+        }
+        clearSolo();
+        localStorage.removeItem(HOST_ROOM_KEY);
+        savedRoom = null;
+      }
+    }
     if (savedRoom) setCode(savedRoom);
     if (FEATURE_HOST_PLAYS) {
       try {
@@ -89,6 +137,8 @@ export default function HostPage() {
         /* ignore a corrupt value */
       }
     }
+    // A solo game that ended without cleanup left Spotify on repeat-one.
+    if (ok && savedRoom !== SOLO_CODE) restoreRepeat();
   }, []);
 
   function updateHostSeat(seat: HostSeat) {
@@ -101,16 +151,32 @@ export default function HostPage() {
   }
 
   function closeRoom() {
+    if (solo) {
+      clearSolo();
+      setPlaying(false);
+      setPlayError(null);
+      // Quitting stops the music, then puts the repeat setting back.
+      const id = deviceId;
+      pendingRestore.current = (async () => {
+        if (id) await pause(id).catch(() => {});
+        await restoreRepeat(id);
+      })();
+    }
     localStorage.removeItem(HOST_ROOM_KEY);
     setCode(null);
   }
 
-  const refreshDevices = useCallback(async () => {
+  const refreshDevices = useCallback(async (): Promise<string | null> => {
     // Drop our own (possibly dead) web-SDK device so it can't hijack playback.
     const d = (await getDevices()).filter((x) => !x.name.includes("Hitster"));
     setDevices(d);
-    const active = d.find((x) => x.is_active) ?? d[0];
-    if (active && !deviceId) setDeviceId(active.id);
+    if (deviceId) return deviceId;
+    // Resuming a solo game: prefer the device it was played on.
+    const soloDevice = FEATURE_SOLO ? localStorage.getItem(SOLO_DEVICE_KEY) : null;
+    const pick =
+      d.find((x) => x.id === soloDevice) ?? d.find((x) => x.is_active) ?? d[0];
+    if (pick) setDeviceId(pick.id);
+    return pick?.id ?? null;
   }, [deviceId]);
 
   useEffect(() => {
@@ -188,6 +254,149 @@ export default function HostPage() {
     } catch (e) {
       setError(String(e));
       throw e;
+    }
+  }
+
+  // --- Solo mode (FEATURE_SOLO) ---
+
+  async function handleSoloStart() {
+    if (!deck || !deviceId || soloBusy.current) return;
+    soloBusy.current = true;
+    let started: GameState;
+    try {
+      setError(null);
+      setNotice(null);
+      setPlayError(null);
+      await pendingRestore.current?.catch(() => {});
+      pendingRestore.current = null;
+      const tokens = deck.map((c) => c.token);
+      for (let i = tokens.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [tokens[i], tokens[j]] = [tokens[j], tokens[i]];
+      }
+      const hostId = getPlayerId();
+      const lobby: GameState = {
+        code: SOLO_CODE,
+        status: "lobby",
+        hostId,
+        players: [makePlayer(hostId, "You", true, 0, STARTING_TOKENS)],
+        deckTokens: tokens,
+        drawIndex: 0,
+        turnOrder: [],
+        turnPointer: 0,
+        round: null,
+        winnerId: null,
+        createdAt: Date.now(),
+      };
+      saveDeck(SOLO_CODE, deck);
+      started = startGame(lobby, new Map(deck.map((c) => [c.token, c])));
+      writeSolo(started);
+      localStorage.setItem(SOLO_DEVICE_KEY, deviceId);
+      localStorage.setItem(HOST_ROOM_KEY, SOLO_CODE);
+      setCode(SOLO_CODE);
+    } catch (e) {
+      setError(String(e));
+      return;
+    } finally {
+      soloBusy.current = false;
+    }
+    // First song straight away — one tap from setup to listening.
+    await soloPlay(started);
+  }
+
+  // Start the round's song and loop it, so Spotify never stops between turns
+  // (a stopped Spotify app on iOS can't be restarted remotely).
+  async function soloPlay(state: GameState | null) {
+    if (!state?.round) return;
+    const card = loadDeckMap(SOLO_CODE).get(state.round.token);
+    if (!card) {
+      setPlayError("This song is missing from the saved deck. Quit and start a new solo game.");
+      return;
+    }
+    setPlayBusy(true);
+    setPlayError(null);
+    try {
+      // After a reload (or if Spotify moved), find a device again.
+      const id = deviceId ?? (await refreshDevices());
+      if (!id) {
+        setPlayError("No Spotify device found. Open the Spotify app, then retry.");
+        return;
+      }
+      await playUri(id, card.uri);
+      setPlaying(true);
+      localStorage.setItem(SOLO_DEVICE_KEY, id);
+      // Now that Spotify is active, remember the listener's own repeat
+      // setting (once per solo session) before we loop the track.
+      if (!localStorage.getItem(SOLO_REPEAT_KEY)) {
+        const before = await getRepeatState().catch(() => null);
+        localStorage.setItem(SOLO_REPEAT_KEY, before ?? "off");
+      }
+      try {
+        await setRepeat("track", id);
+      } catch {
+        await new Promise((r) => setTimeout(r, 1000));
+        await setRepeat("track", id).catch(() =>
+          console.log("[hitster] couldn't set repeat — the song may stop at its end"),
+        );
+      }
+    } catch (e) {
+      setPlaying(false);
+      setPlayError(
+        e instanceof SpotifyApiError && e.status === 404
+          ? "Spotify isn't active on the chosen device. Open the Spotify app, then retry."
+          : `Couldn't start the song (${e instanceof Error ? e.message : String(e)}). Open the Spotify app, then retry.`,
+      );
+    } finally {
+      setPlayBusy(false);
+    }
+  }
+
+  async function soloPause() {
+    if (!deviceId || soloBusy.current) return;
+    soloBusy.current = true;
+    try {
+      await pause(deviceId);
+      setPlaying(false);
+    } catch (e) {
+      setPlayError(String(e));
+    } finally {
+      soloBusy.current = false;
+    }
+  }
+
+  // Place → reveal straight away (nobody to challenge in solo). Ignored if
+  // the round moved on since the panel was shown.
+  const soloLock = (token: string, index: number, bet: TitleArtistBet | null) => {
+    setPlayError(null);
+    return djStrict((g, d) =>
+      g.round?.token === token
+        ? computeReveal(lockPlacement(g, g.hostId, index, bet), d)
+        : g,
+    );
+  };
+
+  // Commit the turn and start the next song in the same tap.
+  async function soloNext() {
+    const g = current();
+    if (!g?.round?.reveal || soloBusy.current) return;
+    soloBusy.current = true;
+    try {
+      const next = commitAndNext(g);
+      try {
+        await save(next);
+      } catch (e) {
+        setError(String(e));
+        return;
+      }
+      if (next.status === "finished") {
+        // Leave the last song playing (no stop → Spotify stays awake for a
+        // rematch); just stop looping it.
+        await restoreRepeat(deviceId);
+        return;
+      }
+      await soloPlay(next);
+    } finally {
+      soloBusy.current = false;
     }
   }
 
@@ -276,6 +485,37 @@ export default function HostPage() {
           {error && <p className="text-sm text-red-400">{error}</p>}
         </div>
       </Centered>
+    );
+  }
+
+  // Solo game → its own board.
+  if (solo && game) {
+    return (
+      <SoloBoard
+        game={game}
+        playing={playing}
+        playBusy={playBusy}
+        playError={playError}
+        error={error}
+        onPlay={() => soloPlay(current())}
+        onPause={soloPause}
+        devicePicker={
+          <PlaybackPicker
+            devices={devices}
+            deviceId={deviceId}
+            onPick={(id) => {
+              setDeviceId(id);
+              localStorage.setItem(SOLO_DEVICE_KEY, id);
+            }}
+            onRefresh={refreshDevices}
+            onUseBrowser={useBrowserAsDevice}
+          />
+        }
+        onLock={soloLock}
+        onAdjustYear={(y) => dj((g) => adjustYear(g, y))}
+        onNext={soloNext}
+        onClose={closeRoom}
+      />
     );
   }
 
@@ -459,6 +699,22 @@ export default function HostPage() {
       <Button className="w-full" disabled={!deck} onClick={handleCreateRoom}>
         Create room
       </Button>
+      {FEATURE_SOLO && (
+        <div className="space-y-1">
+          <Button
+            variant="ghost"
+            className="w-full"
+            disabled={!deck || !deviceId}
+            onClick={handleSoloStart}
+          >
+            {!deck ? "Play solo" : !deviceId ? "Play solo (pick a device first)" : "Play solo"}
+          </Button>
+          <p className="text-center text-xs text-white/40">
+            Just you, on this device — no room or other players needed.
+          </p>
+        </div>
+      )}
+      {notice && <p className="text-sm text-yellow-300">{notice}</p>}
       {error && <p className="text-sm text-red-400">{error}</p>}
     </div>
   );
@@ -675,31 +931,6 @@ function DjBoard({
         ))}
       </div>
       {error && <p className="text-sm text-red-400">{error}</p>}
-    </div>
-  );
-}
-
-// Direct year entry for when album.release_date is wrong (re-releases etc.).
-function YearOverride({ year, onSet }: { year: number; onSet: (y: number) => void }) {
-  const [val, setVal] = useState(String(year));
-  const commit = () => {
-    const n = parseInt(val, 10);
-    if (Number.isFinite(n) && n !== year) onSet(n);
-  };
-  return (
-    <div className="flex items-center gap-2 text-sm text-white/60">
-      <span>Actual year:</span>
-      <input
-        type="number"
-        inputMode="numeric"
-        value={val}
-        onChange={(e) => setVal(e.target.value)}
-        onBlur={commit}
-        className="w-20 rounded bg-white/10 px-2 py-1 text-center text-white outline-none focus:ring-2 focus:ring-accent"
-      />
-      <Button variant="ghost" className="px-3 py-1 text-sm" onClick={commit}>
-        Fix
-      </Button>
     </div>
   );
 }
