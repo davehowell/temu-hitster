@@ -2,6 +2,8 @@
 // source then goes through finishDeck, which is the single place later
 // stages (filters, year fixes) plug into.
 import type { Card } from "@/lib/game/types";
+import { FEATURE_ORIGINAL_YEAR } from "@/lib/config";
+import { lookupFirstReleaseYears } from "@/lib/musicbrainz";
 import {
   artistTopTracks,
   fetchArtistGenres,
@@ -22,10 +24,12 @@ import {
   type Candidate,
   type SpotifyTrack,
 } from "./candidate";
+import { applyOriginalYears, classify, mergeVersions } from "./year";
 
 export interface DeckProgress {
   stage: string;
   count: number;
+  detail?: string; // extra note for the host, e.g. "12 years corrected"
 }
 
 export interface FinishOptions {
@@ -33,6 +37,9 @@ export interface FinishOptions {
   caps?: boolean; // apply per-album/per-artist diversity caps (default true)
   maxPerAlbum?: number;
   maxPerArtist?: number;
+  // Original-year handling (default: NEXT_PUBLIC_FEATURE_ORIGINAL_YEAR).
+  originalYear?: boolean;
+  lookupYears?: typeof lookupFirstReleaseYears; // injectable for tests
 }
 
 // Shared tail of every deck build: genre filter → shuffle → diversity caps.
@@ -42,6 +49,15 @@ export async function finishDeck(
   onProgress?: (p: DeckProgress) => void,
 ): Promise<Card[]> {
   let candidates = input.filter((c) => Number.isFinite(c.card.year));
+  const originalYear = opts.originalYear ?? FEATURE_ORIGINAL_YEAR;
+  if (originalYear) {
+    // Remixes, live and acoustic versions etc. are different recordings with
+    // their own (later) years — leave them out. Then collapse re-releases of
+    // the same song to its earliest version.
+    const before = candidates.length;
+    candidates = mergeVersions(candidates.filter((c) => classify(c) !== "alt"));
+    console.log(`[hitster] original-year: ${before} → ${candidates.length} after dropping alt versions + merging`);
+  }
   console.log(`[hitster] candidates before genre filter: ${candidates.length}`);
 
   if (opts.genreFilter ?? true) {
@@ -72,8 +88,33 @@ export async function finishDeck(
     console.log(`[hitster] deck after diversity caps: ${candidates.length}`);
   }
 
+  let readyDetail: string | undefined;
+  if (originalYear) {
+    // After the caps, so we only look up what will actually be dealt
+    // (MusicBrainz asks for about one request a second).
+    const isrcs = candidates.flatMap((c) => (c.isrc ? [c.isrc] : []));
+    const lookup = opts.lookupYears ?? lookupFirstReleaseYears;
+    const { years, answered } = await lookup(isrcs, {
+      onProgress: (done, total) =>
+        onProgress?.({
+          stage: `Checking original release years (${done}/${total})`,
+          count: candidates.length,
+        }),
+    });
+    const { kept, corrected, dropped } = applyOriginalYears(candidates, years, answered);
+    candidates = kept;
+    const unchecked = new Set(isrcs.map((x) => x.toUpperCase()).filter((x) => !answered.has(x))).size;
+    console.log(
+      `[hitster] original-year: ${corrected} corrected, ${dropped} unconfirmed re-releases dropped, ${unchecked} not checked`,
+    );
+    readyDetail =
+      answered.size === 0 && isrcs.length > 0
+        ? "Couldn't reach MusicBrainz — using Spotify's years"
+        : `${corrected} ${corrected === 1 ? "year" : "years"} corrected to the original release`;
+  }
+
   const deck = candidates.map((c) => c.card);
-  onProgress?.({ stage: "Deck ready", count: deck.length });
+  onProgress?.({ stage: "Deck ready", count: deck.length, detail: readyDetail });
   return deck;
 }
 
@@ -95,7 +136,10 @@ export async function buildDeck(
   // Earliest year per track id wins (closest to the original release).
   let pool: Candidate[] = [];
   const add = (tracks: SpotifyTrack[]) => {
-    pool = dedupeEarliest([...pool, ...toCandidates(tracks)]);
+    pool = dedupeEarliest([
+      ...pool,
+      ...toCandidates(tracks, { keepCompilations: FEATURE_ORIGINAL_YEAR }),
+    ]);
   };
 
   onProgress?.({ stage: "Reading your top tracks", count: 0 });

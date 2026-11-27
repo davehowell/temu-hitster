@@ -35,6 +35,9 @@ export const SPOTIFY_SCOPES = [
 export const FEATURE_HOST_PLAYS = process.env.NEXT_PUBLIC_FEATURE_HOST_PLAYS === "1";
 // Solo mode: the host plays alone; the game stays on this device.
 export const FEATURE_SOLO = process.env.NEXT_PUBLIC_FEATURE_SOLO === "1";
+// Use original release years: drop remixes/live versions, look up the first
+// release year of remasters/compilations (MusicBrainz), merge duplicates.
+export const FEATURE_ORIGINAL_YEAR = process.env.NEXT_PUBLIC_FEATURE_ORIGINAL_YEAR === "1";
 
 export const WINNING_CARD_COUNT = 10;
 export const STARTING_TOKENS = 2;
