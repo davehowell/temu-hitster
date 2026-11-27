@@ -107,3 +107,104 @@ export async function artistTopTracks(
   );
   return data.tracks ?? [];
 }
+
+// --- Playlists ---
+
+export interface PlaylistSummary {
+  id: string;
+  name: string;
+  ownerId: string;
+  collaborative: boolean;
+  total: number | null;
+  image?: string;
+}
+
+interface SpotifyPlaylist {
+  id: string;
+  name: string;
+  owner?: { id: string };
+  collaborative?: boolean;
+  images?: SpotifyImage[] | null;
+  // Renamed "tracks" → "items" for Development Mode apps (Feb 2026).
+  items?: { total?: number };
+  tracks?: { total?: number };
+}
+
+// The host's playlists (owned, followed, collaborative), up to `max`.
+export async function myPlaylists(max = 200): Promise<PlaylistSummary[]> {
+  const out: PlaylistSummary[] = [];
+  for (let offset = 0; offset < max; offset += 50) {
+    const data = await api<{ items: (SpotifyPlaylist | null)[]; next: string | null }>(
+      `/me/playlists?limit=50&offset=${offset}`,
+    );
+    for (const p of data.items ?? []) {
+      if (!p?.id) continue;
+      out.push({
+        id: p.id,
+        name: p.name,
+        ownerId: p.owner?.id ?? "",
+        collaborative: !!p.collaborative,
+        total: p.items?.total ?? p.tracks?.total ?? null,
+        image: p.images?.[p.images.length - 1]?.url ?? p.images?.[0]?.url,
+      });
+    }
+    if (!data.next) break;
+  }
+  return out;
+}
+
+// One page entry of a playlist. The track is under `item` for Development
+// Mode apps since Feb 2026, `track` before that.
+interface PlaylistEntry {
+  item?: SpotifyTrack | null;
+  track?: SpotifyTrack | null;
+  is_local?: boolean;
+}
+
+export function entryTrack(e: PlaylistEntry | null | undefined): SpotifyTrack | null {
+  if (!e || e.is_local) return null;
+  return e.item ?? e.track ?? null;
+}
+
+// All tracks of a playlist (up to `max`). Uses /items (new) and falls back to
+// /tracks (grandfathered apps). Spotify only returns the contents of
+// playlists the user owns or collaborates on.
+export async function playlistTracks(
+  id: string,
+  max = 1000,
+  onPage?: (fetched: number, total: number | null) => void,
+): Promise<SpotifyTrack[]> {
+  const out: SpotifyTrack[] = [];
+  let path: "items" | "tracks" = "items";
+  for (let offset = 0; offset < max; offset += 50) {
+    let data: { items?: PlaylistEntry[]; total?: number; next?: string | null };
+    try {
+      data = await api(`/playlists/${encodeURIComponent(id)}/${path}?limit=50&offset=${offset}`);
+    } catch (e) {
+      if (path === "items" && offset === 0 && e instanceof SpotifyApiError && e.status === 404) {
+        path = "tracks";
+        offset -= 50;
+        continue;
+      }
+      throw e;
+    }
+    for (const entry of data.items ?? []) {
+      const t = entryTrack(entry);
+      if (t) out.push(t);
+    }
+    onPage?.(Math.min(offset + 50, data.total ?? offset + 50), data.total ?? null);
+    if (!data.next) break;
+  }
+  return out;
+}
+
+// Pull a playlist id out of a share link, URI, or bare id.
+export function parsePlaylistId(input: string): string | null {
+  const s = input.trim();
+  const m =
+    s.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(?:user\/[^/]+\/)?playlist\/([A-Za-z0-9]{22})/) ??
+    s.match(/^spotify:(?:user:[^:]+:)?playlist:([A-Za-z0-9]{22})$/) ??
+    s.match(/^([A-Za-z0-9]{22})$/);
+  return m?.[1] ?? null;
+}
+

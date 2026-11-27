@@ -5,6 +5,7 @@ import type { Card } from "@/lib/game/types";
 import {
   artistTopTracks,
   fetchArtistGenres,
+  playlistTracks,
   recentlyPlayed,
   savedTracks,
   topArtistIds,
@@ -147,4 +148,25 @@ export async function buildDeck(
     { maxPerAlbum: opts.maxPerAlbum, maxPerArtist: opts.maxPerArtist },
     onProgress,
   );
+}
+
+export interface PlaylistDeckResult {
+  deck: Card[];
+  total: number; // tracks found in the playlist
+}
+
+// Build the deck from one playlist the host owns or collaborates on. The
+// host picked these songs, so no genre/text filter and no diversity caps;
+// unusable entries (local files, podcasts, compilations) are still skipped.
+export async function buildDeckFromPlaylist(
+  playlistId: string,
+  onProgress?: (p: DeckProgress) => void,
+): Promise<PlaylistDeckResult> {
+  onProgress?.({ stage: "Reading the playlist", count: 0 });
+  const tracks = await playlistTracks(playlistId, 1000, (fetched) =>
+    onProgress?.({ stage: "Reading the playlist", count: fetched }),
+  );
+  const pool = dedupeEarliest(toCandidates(tracks, { textFilter: false }));
+  const deck = await finishDeck(pool, { genreFilter: false, caps: false }, onProgress);
+  return { deck, total: tracks.length };
 }

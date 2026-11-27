@@ -15,6 +15,7 @@ interface StoredTokens {
   accessToken: string;
   refreshToken: string;
   expiresAt: number; // epoch ms
+  scope?: string; // space-separated scopes Spotify actually granted
 }
 
 function base64url(bytes: Uint8Array): string {
@@ -89,6 +90,7 @@ export async function completeLogin(code: string): Promise<void> {
     accessToken: json.access_token,
     refreshToken: json.refresh_token,
     expiresAt: Date.now() + json.expires_in * 1000,
+    scope: json.scope,
   });
   localStorage.removeItem(VERIFIER_KEY);
 }
@@ -111,9 +113,18 @@ async function refresh(tokens: StoredTokens): Promise<StoredTokens> {
     // Spotify may or may not return a new refresh token.
     refreshToken: json.refresh_token ?? tokens.refreshToken,
     expiresAt: Date.now() + json.expires_in * 1000,
+    scope: json.scope ?? tokens.scope,
   };
   store(next);
   return next;
+}
+
+// True if the stored login was granted every scope in `needed`. Logins made
+// before a scope was added don't have it; the host must reconnect. Unknown
+// (older stored tokens without a scope record) counts as missing.
+export function hasScopes(needed: string[]): boolean {
+  const granted = new Set((load()?.scope ?? "").split(/\s+/).filter(Boolean));
+  return needed.every((s) => granted.has(s));
 }
 
 export function isAuthed(): boolean {

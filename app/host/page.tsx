@@ -8,6 +8,7 @@ import {
   SongCard,
   Timeline,
 } from "@/app/components/ui";
+import { PlaylistPicker } from "@/app/components/PlaylistPicker";
 import { beginLogin, isAuthed, logout } from "@/lib/spotify/auth";
 import { getProfile, type SpotifyProfile } from "@/lib/spotify/api";
 import { buildDeck, type DeckProgress } from "@/lib/spotify/deck";
@@ -37,7 +38,7 @@ import {
 } from "@/lib/game/actions";
 import { playerById } from "@/lib/game/logic";
 import type { Card, GameState } from "@/lib/game/types";
-import { WINNING_CARD_COUNT } from "@/lib/config";
+import { FEATURE_PLAYLIST_DECK, WINNING_CARD_COUNT } from "@/lib/config";
 
 const HOST_ROOM_KEY = "hitster.host.room";
 
@@ -52,6 +53,9 @@ export default function HostPage() {
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playBusy, setPlayBusy] = useState(false);
+  // Deck source (FEATURE_PLAYLIST_DECK): listening history (default) or a playlist.
+  const [deckSource, setDeckSource] = useState<"history" | "playlist">("history");
+  const [deckNote, setDeckNote] = useState<string | null>(null);
 
   const { game, save, current } = useHostGame(code);
 
@@ -326,8 +330,46 @@ export default function HostPage() {
 
       <Panel className="space-y-3">
         <div className="font-semibold">1. Build your deck</div>
+        {FEATURE_PLAYLIST_DECK && !deck && !progress && (
+          <div className="grid grid-cols-2 gap-2">
+            {(["history", "playlist"] as const).map((src) => (
+              <button
+                key={src}
+                onClick={() => setDeckSource(src)}
+                className={`rounded-lg px-3 py-2 text-sm ${
+                  deckSource === src ? "bg-accent/20 ring-1 ring-accent" : "bg-white/5"
+                }`}
+              >
+                {src === "history" ? "My listening" : "One of my playlists"}
+              </button>
+            ))}
+          </div>
+        )}
         {deck ? (
-          <p className="text-sm text-accent">✓ {deck.length} songs ready</p>
+          <>
+            <p className="text-sm text-accent">✓ {deck.length} songs ready</p>
+            {deckNote && <p className="text-xs text-white/50">{deckNote}</p>}
+            {FEATURE_PLAYLIST_DECK && (
+              <button
+                onClick={() => {
+                  setDeck(null);
+                  setDeckNote(null);
+                  setProgress(null);
+                }}
+                className="text-xs text-white/40 underline"
+              >
+                use a different deck
+              </button>
+            )}
+          </>
+        ) : FEATURE_PLAYLIST_DECK && deckSource === "playlist" ? (
+          <PlaylistPicker
+            profileId={profile?.id ?? null}
+            onBuilt={(d, note) => {
+              setDeck(d);
+              setDeckNote(note || null);
+            }}
+          />
         ) : (
           <>
             <Button className="w-full" onClick={handleBuildDeck} disabled={!!progress && progress.stage !== "Deck ready"}>
