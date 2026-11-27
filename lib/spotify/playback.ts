@@ -141,3 +141,23 @@ export async function initWebPlayer(): Promise<string | null> {
     return null;
   }
 }
+
+// --- Repeat mode (solo keep-alive) ---
+// iOS suspends the Spotify app shortly after playback stops while another app
+// is in the foreground, and a suspended app can't be woken by Connect. Solo
+// mode keeps the song looping (repeat=track) so Spotify never stops between
+// turns, and restores the listener's previous setting afterwards.
+
+export type RepeatState = "track" | "context" | "off";
+
+export async function getRepeatState(): Promise<RepeatState | null> {
+  const res = await req("/me/player", "GET");
+  if (res.status !== 200) return null; // 204 = nothing active
+  const json = (await res.json()) as { repeat_state?: RepeatState };
+  return json.repeat_state ?? null;
+}
+
+export async function setRepeat(state: RepeatState, deviceId?: string): Promise<void> {
+  const q = deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : "";
+  await req(`/me/player/repeat?state=${state}${q}`, "PUT");
+}
