@@ -34,7 +34,7 @@ const IS_MOBILE =
   typeof navigator !== "undefined" &&
   /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 import { getPlayerId } from "@/lib/game/identity";
-import { generateCode, createGame } from "@/lib/game/rooms";
+import { generateCode, createGame, updateGame } from "@/lib/game/rooms";
 import { useHostGame } from "@/lib/game/useHostGame";
 import {
   adjustYear,
@@ -110,7 +110,8 @@ export default function HostPage() {
   const [deckNote, setDeckNote] = useState<string | null>(null);
 
   const solo = FEATURE_SOLO && code === SOLO_CODE;
-  const { game, save, current } = useHostGame(code, solo ? soloIO : undefined);
+  const { game, save, current, adopt } = useHostGame(code, solo ? soloIO : undefined);
+  const [starting, setStarting] = useState(false);
 
   useEffect(() => {
     const ok = isAuthed();
@@ -424,6 +425,30 @@ export default function HostPage() {
   const hostChallenge = (token: string, index: number) =>
     djStrict((g) => (sameRound(g, token) ? submitChallenge(g, g.hostId, index) : g));
 
+  // Start from the freshest lobby, so a player who joined a moment ago isn't
+  // dropped by a start based on an older snapshot.
+  async function startRoom() {
+    if (!code || starting) return;
+    setStarting(true);
+    setError(null);
+    try {
+      const deckMap = loadDeckMap(code);
+      // The host is seated inside the same write (FEATURE_HOST_PLAYS).
+      const seatHost = FEATURE_HOST_PLAYS && hostSeat.on;
+      const started = await updateGame(code, (g) =>
+        g.status === "lobby"
+          ? startGame(seatHost ? addHostPlayer(g, hostSeat.name) : g, deckMap)
+          : null,
+      );
+      if (!started) throw new Error("This room no longer exists.");
+      adopt(started); // don't wait for the realtime echo
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setStarting(false);
+    }
+  }
+
   async function playMystery() {
     if (!game?.round || !code || !deviceId) {
       setError(!deviceId ? "Pick a playback device first." : null);
@@ -631,10 +656,8 @@ export default function HostPage() {
         />
         <Button
           className="w-full"
-          disabled={seated < 1 || !deviceId}
-          onClick={() =>
-            dj((g, d) => startGame(hostJoins ? addHostPlayer(g, hostSeat.name) : g, d))
-          }
+          disabled={seated < 1 || !deviceId || starting}
+          onClick={startRoom}
         >
           {seated < 1
             ? "Waiting for a player to join"
