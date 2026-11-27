@@ -9,7 +9,8 @@ import {
   Timeline,
 } from "@/app/components/ui";
 import { beginLogin, isAuthed, logout } from "@/lib/spotify/auth";
-import { buildDeck, getProfile, type DeckProgress, type SpotifyProfile } from "@/lib/spotify/api";
+import { getProfile, type SpotifyProfile } from "@/lib/spotify/api";
+import { buildDeck, type DeckProgress } from "@/lib/spotify/deck";
 import {
   fadeAndPause,
   getDevices,
@@ -24,8 +25,8 @@ const IS_MOBILE =
   typeof navigator !== "undefined" &&
   /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 import { getPlayerId } from "@/lib/game/identity";
-import { generateCode, createGame, saveGame } from "@/lib/game/rooms";
-import { useGame } from "@/lib/game/useGame";
+import { generateCode, createGame } from "@/lib/game/rooms";
+import { useHostGame } from "@/lib/game/useHostGame";
 import {
   adjustYear,
   commitAndNext,
@@ -52,7 +53,7 @@ export default function HostPage() {
   const [playing, setPlaying] = useState(false);
   const [playBusy, setPlayBusy] = useState(false);
 
-  const game = useGame(code);
+  const { game, save, current } = useHostGame(code);
 
   useEffect(() => {
     const ok = isAuthed();
@@ -93,6 +94,7 @@ export default function HostPage() {
       setDeck(d);
     } catch (e) {
       setError(String(e));
+      setProgress(null); // re-enable the button so the build can be retried
     }
   }
 
@@ -141,10 +143,10 @@ export default function HostPage() {
 
   // --- DJ actions (host is authoritative, holds the deck) ---
   async function dj(fn: (g: GameState, deck: Map<string, Card>) => GameState) {
-    if (!game || !code) return;
+    const g = current();
+    if (!g || !code) return;
     try {
-      const next = fn(game, loadDeckMap(code));
-      await saveGame(next);
+      await save(fn(g, loadDeckMap(code)));
     } catch (e) {
       setError(String(e));
     }

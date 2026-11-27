@@ -101,6 +101,7 @@ export function lockPlacement(
 ): GameState {
   const state = clone(input);
   if (!state.round || state.round.activePlayerId !== playerId) return state;
+  if (state.round.phase !== "listening") return state; // already locked
   state.round.proposedIndex = index;
   state.round.bettingTitleArtist = bet !== null;
   state.round.guessTitle = bet?.title ?? "";

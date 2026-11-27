@@ -84,6 +84,33 @@ export function activePlayer(state: GameState): Player | undefined {
   return playerById(state, state.round.activePlayerId);
 }
 
+// What the given player can actively do this round:
+//   "place"     — it's their turn and they haven't locked a gap yet
+//   "challenge" — someone else locked a gap and they can spend a token to contest
+//   null        — nothing to act on (watching, waiting, or reveal shown —
+//                 a reveal only exists once the active player has locked)
+export type TurnMode = "place" | "challenge" | null;
+
+export function turnMode(state: GameState, playerId: string): TurnMode {
+  const round = state.round;
+  const me = playerById(state, playerId);
+  if (!round || !me) return null;
+  const isMyTurn = round.activePlayerId === playerId;
+  const locked = round.phase === "challenging" || round.phase === "resolved";
+  if (isMyTurn && !locked) return "place";
+  const alreadyChallenged = round.challenges.some((c) => c.playerId === playerId);
+  if (
+    round.phase === "challenging" &&
+    !isMyTurn &&
+    !round.reveal &&
+    me.tokens > 0 &&
+    !alreadyChallenged
+  ) {
+    return "challenge";
+  }
+  return null;
+}
+
 // Advance to the next connected player and set up a fresh round token.
 export function nextTurnPointer(state: GameState): number {
   const n = state.turnOrder.length;
