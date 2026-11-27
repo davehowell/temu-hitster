@@ -731,6 +731,7 @@ export default function HostPage() {
                   setDeck(null);
                   setDeckNote(null);
                   setProgress(null);
+                  setError(null);
                 }}
                 className="text-xs text-white/40 underline"
               >
@@ -742,6 +743,11 @@ export default function HostPage() {
           <PlaylistPicker
             profileId={profile?.id ?? null}
             onBuilt={(d, note) => {
+              setError(
+                d.length < WINNING_CARD_COUNT * 2
+                  ? `Only ${d.length} songs in that deck — games may run out before anyone reaches ${WINNING_CARD_COUNT}.`
+                  : null,
+              );
               setDeck(d);
               setDeckNote(note || null);
             }}

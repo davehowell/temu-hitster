@@ -1,0 +1,27 @@
+# Checks for pull requests (and pushes to non-main branches). The Pages
+# workflow runs the same checks before deploying main.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test --if-present
+      - name: Static export builds
+        run: STATIC_EXPORT=1 NEXT_PUBLIC_BASE_PATH=/ci npm run build

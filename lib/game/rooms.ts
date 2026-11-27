@@ -99,7 +99,7 @@ export function updateGame(
           .select("state, updated_at")
           .eq("code", code)
           .maybeSingle();
-        if (error) throw new Error(error.message);
+        if (error) throw explain("Could not load the game", error.message);
         return data ? { state: data.state as GameState, version: data.updated_at as string } : null;
       },
       async write(next, version) {
@@ -109,7 +109,7 @@ export function updateGame(
           .eq("code", code)
           .eq("updated_at", version)
           .select("code");
-        if (error) throw new Error(`Could not sync game: ${error.message}`);
+        if (error) throw explain("Could not sync game", error.message);
         return (data?.length ?? 0) > 0;
       },
     },

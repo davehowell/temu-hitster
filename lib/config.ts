@@ -16,8 +16,6 @@ export function withBase(path: string): string {
 export const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 export const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 
-// Scopes: top-read for the deck, streaming + playback for full-track playback,
-// read-email/private are required by the Web Playback SDK to identify the user.
 // --- Feature flags (build-time; "1" = on). Each must be a literal
 // process.env.NEXT_PUBLIC_* read so Next inlines it into the client bundle.
 // Build the deck from one of the host's own playlists.
@@ -33,6 +31,8 @@ export const FEATURE_ORIGINAL_YEAR = process.env.NEXT_PUBLIC_FEATURE_ORIGINAL_YE
 // Extra scopes the playlist deck needs (only requested when it's on).
 export const PLAYLIST_SCOPES = ["playlist-read-private", "playlist-read-collaborative"];
 
+// Scopes: top-read for the deck, streaming + playback for full-track playback,
+// read-email/private are required by the Web Playback SDK to identify the user.
 export const SPOTIFY_SCOPES = [
   "user-top-read",
   "user-read-recently-played",

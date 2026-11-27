@@ -40,6 +40,9 @@ export interface FinishOptions {
   maxPerArtist?: number;
   // Original-year handling (default: NEXT_PUBLIC_FEATURE_ORIGINAL_YEAR).
   originalYear?: boolean;
+  // With originalYear: drop remixes/live/acoustic versions (default true).
+  // A hand-picked playlist keeps them — the host chose those recordings.
+  dropAlt?: boolean;
   lookupYears?: typeof lookupFirstReleaseYears; // injectable for tests
 }
 
@@ -56,7 +59,8 @@ export async function finishDeck(
     // their own (later) years — leave them out. Then collapse re-releases of
     // the same song to its earliest version.
     const before = candidates.length;
-    candidates = mergeVersions(candidates.filter((c) => classify(c) !== "alt"));
+    const dropAlt = opts.dropAlt ?? true;
+    candidates = mergeVersions(dropAlt ? candidates.filter((c) => classify(c) !== "alt") : candidates);
     console.log(`[hitster] original-year: ${before} → ${candidates.length} after dropping alt versions + merging`);
   }
   console.log(`[hitster] candidates before genre filter: ${candidates.length}`);
@@ -111,7 +115,8 @@ export async function finishDeck(
     readyDetail =
       answered.size === 0 && isrcs.length > 0
         ? "Couldn't reach MusicBrainz — using Spotify's years"
-        : `${corrected} ${corrected === 1 ? "year" : "years"} corrected to the original release`;
+        : `${corrected} ${corrected === 1 ? "year" : "years"} corrected to the original release` +
+          (unchecked > 0 ? ` (${unchecked} couldn't be checked)` : "");
   }
 
   const deck = candidates.map((c) => c.card);
@@ -128,9 +133,11 @@ export async function buildDeck(
     market?: string;
     maxPerAlbum?: number;
     maxPerArtist?: number;
+    originalYear?: boolean;
   } = {},
   onProgress?: (p: DeckProgress) => void,
 ): Promise<Card[]> {
+  const originalYear = opts.originalYear ?? FEATURE_ORIGINAL_YEAR;
   const artistCount = opts.artists ?? 20;
   const market = opts.market || "US";
 
@@ -139,7 +146,7 @@ export async function buildDeck(
   const add = (tracks: SpotifyTrack[]) => {
     pool = dedupeEarliest([
       ...pool,
-      ...toCandidates(tracks, { keepCompilations: FEATURE_ORIGINAL_YEAR }),
+      ...toCandidates(tracks, { keepCompilations: originalYear }),
     ]);
   };
 
@@ -213,7 +220,7 @@ export async function buildDeck(
 
   return finishDeck(
     pool,
-    { maxPerAlbum: opts.maxPerAlbum, maxPerArtist: opts.maxPerArtist },
+    { maxPerAlbum: opts.maxPerAlbum, maxPerArtist: opts.maxPerArtist, originalYear },
     onProgress,
   );
 }
@@ -229,7 +236,9 @@ export interface PlaylistDeckResult {
 export async function buildDeckFromPlaylist(
   playlistId: string,
   onProgress?: (p: DeckProgress) => void,
+  opts: { originalYear?: boolean } = {},
 ): Promise<PlaylistDeckResult> {
+  const originalYear = opts.originalYear ?? FEATURE_ORIGINAL_YEAR;
   onProgress?.({ stage: "Reading the playlist", count: 0 });
   let reported: number | null = null; // the playlist's own entry count
   const tracks = await playlistTracks(playlistId, 1000, (fetched, total) => {
@@ -239,8 +248,12 @@ export async function buildDeckFromPlaylist(
   // With original-year on, keep compilation tracks so that stage can judge
   // them (look up the real year) instead of dropping them here.
   const pool = dedupeEarliest(
-    toCandidates(tracks, { textFilter: false, keepCompilations: FEATURE_ORIGINAL_YEAR }),
+    toCandidates(tracks, { textFilter: false, keepCompilations: originalYear }),
   );
-  const deck = await finishDeck(pool, { genreFilter: false, caps: false }, onProgress);
+  const deck = await finishDeck(
+    pool,
+    { genreFilter: false, caps: false, originalYear, dropAlt: false },
+    onProgress,
+  );
   return { deck, total: reported ?? tracks.length };
 }

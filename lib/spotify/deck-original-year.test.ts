@@ -41,3 +41,15 @@ describe("finishDeck with original years", () => {
     expect(lookupYears).not.toHaveBeenCalled();
   });
 });
+
+describe("finishDeck dropAlt", () => {
+  it("keeps live/remix versions when dropAlt is false (hand-picked playlists)", async () => {
+    const live: Candidate = {
+      card: { token: "l", trackId: "l", uri: "spotify:track:l", title: "Song (Live)", artists: "A", year: 2005 },
+      artistIds: ["a"], albumId: "al", albumName: "Album", albumType: "album", isrc: "ISRC0000000L",
+    };
+    const lookupYears = vi.fn(async () => ({ years: new Map<string, number>(), answered: new Set<string>() }));
+    const deck = await finishDeck([live], { originalYear: true, dropAlt: false, genreFilter: false, lookupYears });
+    expect(deck).toHaveLength(1);
+  });
+});
