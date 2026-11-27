@@ -2,6 +2,7 @@
 // Solo mode: the host is the only player and the game lives on this device.
 // One screen: play → place → instant reveal → "Next song" (which also starts
 // the next track, so Spotify never sits stopped between turns).
+import type { ReactNode } from "react";
 import { Button, Panel, SongCard, Timeline } from "@/app/components/ui";
 import { TurnPanel, type TitleArtistBet } from "@/app/components/TurnPanel";
 import { YearOverride } from "@/app/components/YearOverride";
@@ -22,6 +23,7 @@ export function SoloBoard({
   onAdjustYear,
   onNext,
   onClose,
+  devicePicker,
 }: {
   game: GameState;
   playing: boolean;
@@ -34,6 +36,7 @@ export function SoloBoard({
   onAdjustYear: (year: number) => void;
   onNext: () => void;
   onClose: () => void;
+  devicePicker: ReactNode; // shown when playback needs attention
 }) {
   const me = playerById(game, game.hostId);
 
@@ -96,7 +99,7 @@ export function SoloBoard({
               <Button onClick={onPlay} disabled={playBusy}>
                 {playBusy && !playing ? "…" : playing ? "↺ Restart" : "▶ Play"}
               </Button>
-              <Button variant="ghost" onClick={onPause} disabled={playBusy || !playing}>
+              <Button variant="ghost" onClick={onPause} disabled={playBusy}>
                 ⏸ Pause
               </Button>
             </div>
@@ -116,10 +119,11 @@ export function SoloBoard({
               >
                 Open Spotify
               </a>
-              <Button variant="ghost" className="py-2" onClick={reveal ? onNext : onPlay}>
+              <Button variant="ghost" className="py-2" onClick={onPlay} disabled={playBusy}>
                 Retry
               </Button>
             </div>
+            <div className="text-left">{devicePicker}</div>
           </div>
         )}
       </Panel>

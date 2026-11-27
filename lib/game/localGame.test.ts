@@ -61,11 +61,11 @@ describe("solo storage", () => {
 
   it("reports nothing saved, and refuses bad or old-format saves", () => {
     expect(readSolo()).toBeNull();
-    localStorage.setItem("hitster.solo.v1", "{not json");
+    localStorage.setItem("hitster.solo", "{not json");
     expect(readSolo()).toBe("invalid");
-    localStorage.setItem("hitster.solo.v1", JSON.stringify({ v: 0, state: {} }));
+    localStorage.setItem("hitster.solo", JSON.stringify({ v: 0, state: {} }));
     expect(readSolo()).toBe("invalid");
-    localStorage.setItem("hitster.solo.v1", JSON.stringify({ v: 1, state: { code: "SOLO" } }));
+    localStorage.setItem("hitster.solo", JSON.stringify({ v: 1, state: { code: "SOLO" } }));
     expect(readSolo()).toBe("invalid");
     clearSolo();
     expect(readSolo()).toBeNull();

@@ -159,5 +159,8 @@ export async function getRepeatState(): Promise<RepeatState | null> {
 
 export async function setRepeat(state: RepeatState, deviceId?: string): Promise<void> {
   const q = deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : "";
-  await req(`/me/player/repeat?state=${state}${q}`, "PUT");
+  const res = await req(`/me/player/repeat?state=${state}${q}`, "PUT");
+  if (!res.ok && res.status !== 204) {
+    throw new SpotifyApiError(res.status, "/me/player/repeat", await res.text().catch(() => ""));
+  }
 }

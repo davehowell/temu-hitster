@@ -6,7 +6,7 @@ import type { GameState } from "./types";
 // Room codes never contain "O" (see CODE_ALPHABET in rooms.ts), so this can't
 // collide with a real room.
 export const SOLO_CODE = "SOLO";
-const KEY = "hitster.solo.v1";
+const KEY = "hitster.solo";
 const VERSION = 1;
 
 export function isGameState(x: unknown): x is GameState {
