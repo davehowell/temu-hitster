@@ -5,6 +5,14 @@ export const SPOTIFY_CLIENT_ID = process.env.NEXT_PUBLIC_SPOTIFY_CLIENT_ID ?? ""
 export const SPOTIFY_REDIRECT_URI =
   process.env.NEXT_PUBLIC_SPOTIFY_REDIRECT_URI ?? "http://127.0.0.1:3000/callback";
 
+// Sub-path the app is served under ("" at the domain root, "/temu-hitster" on
+// GitHub Pages). Next prefixes <Link>/router paths itself; use withBase() for
+// raw URLs (img src, manifest, absolute links shared via QR).
+export const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+export function withBase(path: string): string {
+  return `${BASE_PATH}${path}`;
+}
+
 export const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 export const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
 

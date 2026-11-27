@@ -1,0 +1,117 @@
+# Static export → GitHub Pages. Opt-in: does nothing unless the repository
+# variable DEPLOY_PAGES is "true" (Settings → Secrets and variables → Actions
+# → Variables), so forks and upstream aren't affected by merging it.
+#
+# Every repository variable named NEXT_PUBLIC_* is passed to the build (they
+# are inlined into the public JS bundle, so use Variables, not Secrets). The
+# base path and Spotify redirect URI are derived from the Pages URL.
+# Changing a variable does not redeploy by itself: re-run this workflow
+# (Actions → Deploy to GitHub Pages → Run workflow).
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: vars.DEPLOY_PAGES == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - id: pages
+        uses: actions/configure-pages@v6
+
+      - run: npm ci
+
+      - name: Lint, typecheck, test
+        run: |
+          npm run lint
+          npm run typecheck
+          npm run test --if-present
+
+      - name: Load NEXT_PUBLIC_* repository variables
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+        run: |
+          echo "$VARS_JSON" \
+            | jq -r 'to_entries[] | select(.key | startswith("NEXT_PUBLIC_")) | "\(.key)=\(.value)"' \
+            >> "$GITHUB_ENV"
+
+      - name: Build static export
+        env:
+          STATIC_EXPORT: "1"
+        run: |
+          # Derived from the Pages site, so they can't drift from the real URL.
+          export NEXT_PUBLIC_BASE_PATH="${{ steps.pages.outputs.base_path }}"
+          export NEXT_PUBLIC_SPOTIFY_REDIRECT_URI="${{ steps.pages.outputs.base_url }}/callback"
+          echo "Spotify redirect URI (must be registered in the Spotify app): $NEXT_PUBLIC_SPOTIFY_REDIRECT_URI"
+          npm run build
+
+      - name: Write build-info.json
+        run: |
+          node -e '
+            const env = process.env;
+            const flags = Object.fromEntries(Object.entries(env)
+              .filter(([k]) => k.startsWith("NEXT_PUBLIC_FEATURE_")).sort());
+            const info = {
+              commit: env.GITHUB_SHA,
+              builtAt: new Date().toISOString(),
+              redirectUri: "${{ steps.pages.outputs.base_url }}/callback",
+              spotifyConfigured: Boolean(env.NEXT_PUBLIC_SPOTIFY_CLIENT_ID),
+              supabaseConfigured: Boolean(env.NEXT_PUBLIC_SUPABASE_URL && env.NEXT_PUBLIC_SUPABASE_ANON_KEY),
+              flags,
+            };
+            require("fs").writeFileSync("out/build-info.json", JSON.stringify(info, null, 2));
+            console.log(info);
+          '
+          touch out/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+      - name: Smoke test the live site
+        env:
+          URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          base="${URL%/}"
+          check() {
+            for i in 1 2 3 4 5 6; do
+              if curl -fsS -o /dev/null "$base$1"; then echo "ok  $1"; return 0; fi
+              sleep 10
+            done
+            echo "FAIL $1"; return 1
+          }
+          check "/"
+          check "/host"
+          check "/callback?code=smoke"
+          check "/play?code=SMOKE"
+          check "/build-info.json"
+          curl -fsS "$base/build-info.json"

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { completeLogin } from "@/lib/spotify/auth";
 
@@ -29,9 +30,9 @@ export default function Callback() {
       {error ? (
         <>
           <p className="text-red-400">{error}</p>
-          <a href="/host" className="text-accent underline">
+          <Link href="/host" className="text-accent underline">
             Back to host
-          </a>
+          </Link>
         </>
       ) : (
         <p className="text-white/60">Connecting to Spotify…</p>
