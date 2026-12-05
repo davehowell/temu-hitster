@@ -10,12 +10,13 @@ import { playerById, turnMode } from "@/lib/game/logic";
 import { lockPlacement, submitChallenge } from "@/lib/game/actions";
 import { saveGame, updateGame } from "@/lib/game/rooms";
 import { RIVER_TARGET, isRiver, riverScore, submitRiverAnswer } from "@/lib/game/river";
+import { useRoomPresence } from "@/lib/game/presence";
 import type { GameState, Player } from "@/lib/game/types";
 import { WINNING_CARD_COUNT } from "@/lib/config";
 
 export default function PlayPage() {
   const code = useQueryParam("code");
-  const game = useGame(code);
+  const { game, refresh } = useGame(code);
   const [error, setError] = useState<string | null>(null);
 
   if (!game) {
@@ -49,7 +50,7 @@ export default function PlayPage() {
     );
   }
 
-  if (isRiver(game)) return <RiverPlay game={game} me={me} />;
+  if (isRiver(game)) return <RiverPlay game={game} me={me} onStale={refresh} />;
 
   if (game.status === "finished") {
     const winner = game.winnerId ? playerById(game, game.winnerId) : null;
@@ -187,9 +188,20 @@ export default function PlayPage() {
 // River mode (FEATURE_RIVER): place each song in the shared timeline. The
 // answer is a compare-and-swap write, so answers sent at the same moment by
 // different phones all land.
-function RiverPlay({ game, me }: { game: GameState; me: Player }) {
-  const [error, setError] = useState<string | null>(null);
+function RiverPlay({
+  game,
+  me,
+  onStale,
+}: {
+  game: GameState;
+  me: Player;
+  onStale: () => void;
+}) {
+  // An error belongs to the song it happened on, so it clears on the next one.
+  const [error, setError] = useState<{ token: string; message: string } | null>(null);
   const round = game.river?.round;
+  // Announce this phone, and see who else is here (River waits for connected players).
+  const online = useRoomPresence(game.status === "playing" ? game.code : null, me.id);
 
   async function answer(token: string, index: number) {
     setError(null);
@@ -197,10 +209,11 @@ function RiverPlay({ game, me }: { game: GameState; me: Player }) {
       const next = await updateGame(game.code, (g) => submitRiverAnswer(g, me.id, token, index));
       const r = next?.river?.round;
       if (!next || r?.token !== token || !(me.id in r.answers)) {
+        onStale(); // this phone missed an update: catch up
         throw new Error("Too late — that song was already revealed.");
       }
     } catch (e) {
-      setError(String(e));
+      setError({ token, message: String(e) });
       throw e;
     }
   }
@@ -226,13 +239,16 @@ function RiverPlay({ game, me }: { game: GameState; me: Player }) {
               key={round.token}
               game={game}
               myId={me.id}
+              online={online}
               onAnswer={(i) => answer(round.token, i)}
             />
           )}
-          <RiverScores game={game} myId={me.id} />
+          <RiverScores game={game} myId={me.id} online={online} />
         </>
       )}
-      {error && <p className="text-sm text-red-400">{error}</p>}
+      {error && error.token === round?.token && (
+        <p className="text-sm text-red-400">{error.message}</p>
+      )}
     </div>
   );
 }

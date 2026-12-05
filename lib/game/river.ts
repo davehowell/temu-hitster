@@ -41,7 +41,6 @@ export function startRiver(input: GameState, deck: Map<string, Card>): GameState
   state.river = {
     timeline: [starter],
     scores: Object.fromEntries(state.players.map((p) => [p.id, 0])),
-    away: [],
     round: null,
   };
   const token = draw(state);
@@ -67,7 +66,6 @@ export function submitRiverAnswer(
   if (!Number.isInteger(index) || index < 0 || index > river.timeline.length) return null;
   const state = structuredClone(input);
   state.river!.round!.answers[playerId] = index;
-  state.river!.away = state.river!.away.filter((id) => id !== playerId); // back in
   return state;
 }
 
@@ -76,23 +74,27 @@ export function answeredCount(g: GameState): number {
   return g.players.filter((p) => p.id in answers).length;
 }
 
-// Players the round is still waiting for (not answered, not away).
-export function waitingOn(g: GameState): Player[] {
+// Players the round is still waiting for: not answered yet, and connected.
+// `online` is the set of player ids with the room open (presence); null =
+// not known yet, so wait for everyone. A phone that slept or left isn't
+// waited for, and is again as soon as it reconnects.
+export function waitingOn(g: GameState, online: Set<string> | null): Player[] {
   const round = g.river?.round;
   if (!round || round.reveal) return [];
-  const away = new Set(g.river!.away);
-  return g.players.filter((p) => !(p.id in round.answers) && !away.has(p.id));
+  return g.players.filter(
+    (p) => !(p.id in round.answers) && (online === null || online.has(p.id)),
+  );
 }
 
 // Time to reveal on its own: someone answered and nobody else is awaited.
-export function readyToReveal(g: GameState): boolean {
+export function readyToReveal(g: GameState, online: Set<string> | null): boolean {
   const round = g.river?.round;
   return (
     g.status === "playing" &&
     !!round &&
     !round.reveal &&
     answeredCount(g) > 0 &&
-    waitingOn(g).length === 0
+    waitingOn(g, online).length === 0
   );
 }
 
@@ -131,6 +133,7 @@ export function revealRiver(
 // Host corrects a wrong release year after the reveal.
 export function adjustRiverYear(input: GameState, token: string, year: number): GameState | null {
   const round = input.river?.round;
+  if (input.status !== "playing" || !Number.isInteger(year)) return null;
   if (!round?.reveal || round.token !== token || round.reveal.card.year === year) return null;
   const state = structuredClone(input);
   state.river!.round!.reveal!.card.year = year;
@@ -149,7 +152,6 @@ export function nextRiver(input: GameState, token: string): GameState | null {
   for (const p of state.players) {
     if (results[p.id]) river.scores[p.id] = (river.scores[p.id] ?? 0) + 1;
   }
-  river.away = state.players.filter((p) => !(p.id in round.answers)).map((p) => p.id);
   river.timeline = insertSorted(river.timeline, round.reveal.card);
   if (Math.max(0, ...Object.values(river.scores)) >= RIVER_TARGET) return finish(state);
   const next = draw(state);

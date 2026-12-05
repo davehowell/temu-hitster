@@ -64,9 +64,6 @@ export interface RiverRound {
 export interface RiverState {
   timeline: Card[]; // shared, sorted ascending by year
   scores: Record<string, number>; // playerId -> correct answers
-  // Players who missed the last round (phone asleep, left): the round doesn't
-  // wait for them until they answer again.
-  away: string[];
   round: RiverRound | null;
 }
 

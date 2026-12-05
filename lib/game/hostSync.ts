@@ -37,7 +37,7 @@ export class HostSync {
   private pending: { key: string; state: GameState }[] = [];
   private chain: Promise<unknown> = Promise.resolve();
   private active = false;
-  private epoch = 0; // bumps on every echo, save and adopt
+  private epoch = 0; // bumps on every echo, save, adopt and refresh request
 
   constructor(
     readonly code: string,
@@ -71,7 +71,7 @@ export class HostSync {
 
   refresh(): void {
     if (!this.active || this.pending.length) return;
-    const seen = this.epoch;
+    const seen = ++this.epoch; // a later refresh supersedes this one too
     this.io
       .load(this.code)
       .then((s) => {

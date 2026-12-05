@@ -37,6 +37,8 @@ const IS_MOBILE =
 import { getPlayerId } from "@/lib/game/identity";
 import { generateCode, createGame, updateGame } from "@/lib/game/rooms";
 import { useHostGame } from "@/lib/game/useHostGame";
+import { useRoomPresence } from "@/lib/game/presence";
+import { createWriteQueue } from "@/lib/game/writeQueue";
 import {
   adjustYear,
   commitAndNext,
@@ -71,6 +73,7 @@ import {
 } from "@/lib/config";
 
 const HOST_ROOM_KEY = "hitster.host.room";
+
 // "I'm playing too" choice + name, remembered between games (FEATURE_HOST_PLAYS).
 const HOST_PLAYS_KEY = "hitster.host.plays";
 // Classic or River, remembered between games (FEATURE_RIVER).
@@ -125,7 +128,10 @@ export default function HostPage() {
   const [deckNote, setDeckNote] = useState<string | null>(null);
 
   const solo = FEATURE_SOLO && code === SOLO_CODE;
-  const { game, save, current, adopt } = useHostGame(code, solo ? soloIO : undefined);
+  const { game, save, current, adopt, refresh } = useHostGame(code, solo ? soloIO : undefined);
+  // Who has the room open (River waits for connected players only).
+  const riverLive = !!game && isRiver(game) && game.status === "playing";
+  const online = useRoomPresence(riverLive ? code : null, riverLive ? game.hostId : null);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
@@ -536,15 +542,16 @@ export default function HostPage() {
   // --- River mode (FEATURE_RIVER) ---
   // Every river write is compare-and-swap: players answer at the same moment,
   // so whole-row saves would drop answers. The host's writes go through one
-  // queue so they land in order (a year fix typed just before "Next song").
-  // The host's view follows the realtime echo like everyone else's; there's
-  // no optimistic copy that could hide an answer that landed meanwhile.
-  const riverQueue = useRef<Promise<unknown>>(Promise.resolve());
+  // queue so they land in order (a year fix typed just before "Next song"),
+  // and a write queued behind one that failed is skipped rather than applied
+  // on top of the wrong state (e.g. "Next song" after a year fix that didn't
+  // save). The host's view follows the realtime echo like everyone else's —
+  // no optimistic copy that could hide an answer that landed meanwhile — and
+  // re-reads the row after each write in case that echo got lost.
+  const riverQueue = useRef(createWriteQueue());
   function riverWrite(fn: (g: GameState) => GameState | null): Promise<GameState | null> {
     const room = code;
-    const run = riverQueue.current.then(() => (room ? updateGame(room, fn) : null));
-    riverQueue.current = run.catch(() => undefined);
-    return run;
+    return riverQueue.current(async () => (room ? updateGame(room, fn) : null)).finally(refresh);
   }
 
   function riverReveal(token: string) {
@@ -557,7 +564,7 @@ export default function HostPage() {
   // readiness, so it fires once per change; if that write fails, the host's
   // "Reveal" button is still there.
   const riverToken = game?.river?.round?.token ?? null;
-  const riverReady = !!game && readyToReveal(game);
+  const riverReady = !!game && readyToReveal(game, online);
   useEffect(() => {
     if (riverReady && riverToken) riverReveal(riverToken);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -569,9 +576,16 @@ export default function HostPage() {
     setPlayBusy(true);
     setError(null);
     try {
-      const next = await riverWrite((g) => nextRiver(g, token));
+      // Only the call that actually advanced the round starts the next song
+      // (a repeated tap is a no-op and mustn't restart it).
+      let advanced = false;
+      const next = await riverWrite((g) => {
+        const n = nextRiver(g, token);
+        advanced = n !== null;
+        return n;
+      });
       const t = next?.status === "playing" ? next.river?.round?.token : null;
-      if (t && t !== token) await playToken(t);
+      if (advanced && t) await playToken(t);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -656,6 +670,7 @@ export default function HostPage() {
     return (
       <RiverBoard
         game={game}
+        online={online}
         playing={playing}
         busy={playBusy}
         error={error}

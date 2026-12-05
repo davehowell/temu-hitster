@@ -9,8 +9,13 @@ function fakeIO(initial: GameState | null) {
   let listener: ((s: GameState) => void) | null = null;
   const writes: { state: GameState; resolve: () => void; reject: (e: Error) => void }[] = [];
   let loadResolve: (s: GameState | null) => void = () => {};
+  const loads: ((s: GameState | null) => void)[] = []; // every read, in order
   const io: GameIO = {
-    load: () => new Promise((r) => (loadResolve = r)),
+    load: () =>
+      new Promise((r) => {
+        loadResolve = r;
+        loads.push(r);
+      }),
     save: (state) =>
       new Promise<void>((resolve, reject) => writes.push({ state, resolve, reject })),
     subscribe: (_code, cb) => {
@@ -21,6 +26,7 @@ function fakeIO(initial: GameState | null) {
   return {
     io,
     writes,
+    loads,
     finishLoad: (s: GameState | null = initial) => loadResolve(s),
     echo: (s: GameState) => listener?.(structuredClone(s)),
   };
@@ -190,5 +196,20 @@ describe("HostSync.refresh", () => {
     f.finishLoad(withTurn(base, 9));
     await flush();
     expect(sync.current()).toEqual(mine);
+  });
+
+  it("applies only the latest of overlapping re-reads", async () => {
+    const { base, f, sync } = setup();
+    f.finishLoad();
+    await flush();
+    sync.refresh(); // e.g. visibilitychange...
+    sync.refresh(); // ...and online, at the same time
+    const [, first, second] = f.loads; // [initial load, refresh 1, refresh 2]
+    const newer = withTurn(base, 4);
+    second(newer);
+    await flush();
+    first(withTurn(base, 3)); // the older read comes back last
+    await flush();
+    expect(sync.current()).toEqual(newer);
   });
 });

@@ -102,10 +102,12 @@ function RiverRow({ card, highlighted }: { card: Card; highlighted: boolean }) {
 export function RiverAnswer({
   game,
   myId,
+  online,
   onAnswer,
 }: {
   game: GameState;
   myId: string;
+  online: Set<string> | null; // who has the room open (presence)
   onAnswer: (index: number) => Promise<void>;
 }) {
   const [gap, setGap] = useState<number | null>(null);
@@ -117,7 +119,7 @@ export function RiverAnswer({
 
   const mine = round.answers[myId] ?? sent;
   if (mine !== null && mine !== undefined) {
-    const waiting = waitingOn(game).filter((p) => p.id !== myId);
+    const waiting = waitingOn(game, online).filter((p) => p.id !== myId);
     return (
       <Panel className="space-y-3">
         <p className="text-center text-white/60">
@@ -194,10 +196,17 @@ export function RiverReveal({ game, myId }: { game: GameState; myId?: string }) 
 
 // Everyone's score, plus who has answered (before the reveal) or who got it
 // right (after). A revealed point shows at once; it's banked on "Next song".
-export function RiverScores({ game, myId }: { game: GameState; myId?: string }) {
+export function RiverScores({
+  game,
+  myId,
+  online = null,
+}: {
+  game: GameState;
+  myId?: string;
+  online?: Set<string> | null;
+}) {
   const round = game.river?.round;
   const results = riverResults(game);
-  const away = new Set(game.river?.away ?? []);
   const shown = (id: string) => riverScore(game, id) + (results[id] ? 1 : 0);
   const order = [...game.players].sort((a, b) => shown(b.id) - shown(a.id));
   return (
@@ -212,8 +221,8 @@ export function RiverScores({ game, myId }: { game: GameState; myId?: string }) 
           )
         ) : p.id in round.answers ? (
           <span className="text-white/60">answered</span>
-        ) : away.has(p.id) ? (
-          <span className="text-white/30">away</span>
+        ) : online && !online.has(p.id) ? (
+          <span className="text-white/30">offline</span>
         ) : (
           <span className="text-white/30">thinking…</span>
         );

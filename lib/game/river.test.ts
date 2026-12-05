@@ -35,7 +35,6 @@ describe("startRiver", () => {
     expect(g.river!.timeline.map((c) => c.token)).toEqual(["s"]);
     expect(g.river!.round).toEqual({ token: "m1", answers: {}, reveal: null });
     expect(g.river!.scores).toEqual({ a: 0, b: 0 });
-    expect(g.river!.away).toEqual([]);
     expect(g.players.every((p) => p.timeline.length === 0)).toBe(true);
     expect(g.drawIndex).toBe(2);
   });
@@ -62,8 +61,8 @@ describe("submitRiverAnswer", () => {
     expect(next.river!.round!.answers).toEqual({ a: 1 });
     expect(g.river!.round!.answers).toEqual({});
     expect(answeredCount(next)).toBe(1);
-    expect(waitingOn(next).map((p) => p.id)).toEqual(["b"]);
-    expect(readyToReveal(next)).toBe(false);
+    expect(waitingOn(next, null).map((p) => p.id)).toEqual(["b"]);
+    expect(readyToReveal(next, null)).toBe(false);
   });
 
   it("ignores a second answer, a stale token, a bad gap and strangers", () => {
@@ -86,7 +85,7 @@ describe("submitRiverAnswer", () => {
     const first = submitRiverAnswer(base, "a", "m1", 1)!;
     const retried = submitRiverAnswer(first, "b", "m1", 0)!;
     expect(retried.river!.round!.answers).toEqual({ a: 1, b: 0 });
-    expect(readyToReveal(retried)).toBe(true);
+    expect(readyToReveal(retried, null)).toBe(true);
   });
 });
 
@@ -178,28 +177,39 @@ describe("nextRiver", () => {
   });
 });
 
-describe("players who drop out", () => {
-  it("stops waiting for someone who missed a round, until they answer again", () => {
-    let g = started(["a", "b"]);
-    g = submitRiverAnswer(g, "a", "m1", 1)!;
-    g = revealRiver(g, deck, "m1")!; // host revealed early: b never answered
-    g = nextRiver(g, "m1")!;
-    expect(g.river!.away).toEqual(["b"]);
-    expect(waitingOn(g).map((p) => p.id)).toEqual(["a"]); // not b
-    expect(readyToReveal(g)).toBe(false); // nobody has answered yet
-
-    const aOnly = submitRiverAnswer(g, "a", "m2", 0)!;
-    expect(readyToReveal(aOnly)).toBe(true); // b is away: don't wait
-
-    const bBack = submitRiverAnswer(g, "b", "m2", 0)!;
-    expect(bBack.river!.away).toEqual([]);
-    expect(waitingOn(bBack).map((p) => p.id)).toEqual(["a"]);
+describe("waiting on connected players only", () => {
+  it("waits for everyone until presence is known", () => {
+    const g = submitRiverAnswer(started(["a", "b"]), "a", "m1", 1)!;
+    expect(waitingOn(g, null).map((p) => p.id)).toEqual(["b"]);
+    expect(readyToReveal(g, null)).toBe(false);
   });
 
-  it("does not auto-reveal a revealed or finished round", () => {
-    let g = submitRiverAnswer(started(["a"]), "a", "m1", 1)!;
-    expect(readyToReveal(g)).toBe(true);
-    g = revealRiver(g, deck, "m1")!;
-    expect(readyToReveal(g)).toBe(false);
+  it("doesn't wait for a player whose phone dropped off, and does again once back", () => {
+    const g = submitRiverAnswer(started(["a", "b"]), "a", "m1", 1)!;
+    expect(readyToReveal(g, new Set(["a"]))).toBe(true); // b offline
+    expect(readyToReveal(g, new Set(["a", "b"]))).toBe(false); // b reconnected
+  });
+
+  it("an early reveal doesn't lock anyone out of the next round", () => {
+    let g = submitRiverAnswer(started(["a", "b"]), "a", "m1", 1)!;
+    g = revealRiver(g, deck, "m1")!; // host revealed before b answered
+    g = nextRiver(g, "m1")!;
+    const aFirst = submitRiverAnswer(g, "a", "m2", 0)!;
+    expect(readyToReveal(aFirst, new Set(["a", "b"]))).toBe(false); // b still awaited
+  });
+
+  it("needs at least one answer, and never re-reveals", () => {
+    const g = started(["a"]);
+    expect(readyToReveal(g, new Set())).toBe(false);
+    const r = revealRiver(submitRiverAnswer(g, "a", "m1", 1)!, deck, "m1")!;
+    expect(readyToReveal(r, null)).toBe(false);
+  });
+});
+
+describe("adjustRiverYear input checks", () => {
+  it("ignores a non-integer year", () => {
+    const r = revealRiver(started(), deck, "m1")!;
+    expect(adjustRiverYear(r, "m1", Number.NaN)).toBeNull();
+    expect(adjustRiverYear(r, "m1", 1975.5)).toBeNull();
   });
 });

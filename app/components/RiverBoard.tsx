@@ -20,6 +20,7 @@ import type { GameState } from "@/lib/game/types";
 
 export function RiverBoard({
   game,
+  online,
   playing,
   busy,
   error,
@@ -32,6 +33,7 @@ export function RiverBoard({
   onClose,
 }: {
   game: GameState;
+  online: Set<string> | null; // who has the room open (presence)
   playing: boolean;
   busy: boolean;
   error: string | null;
@@ -60,7 +62,7 @@ export function RiverBoard({
   const reveal = round.reveal;
   const hostIsPlayer = !!playerById(game, game.hostId);
   const me = hostIsPlayer ? game.hostId : undefined;
-  const waiting = waitingOn(game);
+  const waiting = waitingOn(game, online);
   const results = riverResults(game);
   const endsNow =
     !!reveal &&
@@ -120,6 +122,7 @@ export function RiverBoard({
           key={round.token}
           game={game}
           myId={me}
+          online={online}
           onAnswer={(i) => onHostAnswer(round.token, i)}
         />
       ) : (
@@ -129,7 +132,7 @@ export function RiverBoard({
         </Panel>
       )}
 
-      <RiverScores game={game} myId={me} />
+      <RiverScores game={game} myId={me} online={online} />
       {error && <p className="text-sm text-red-400">{error}</p>}
     </div>
   );
