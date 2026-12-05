@@ -156,6 +156,7 @@ deploy) to `1`:
 | `NEXT_PUBLIC_FEATURE_SOLO` | "Play solo" in setup: just you, kept on this device (no room, no Supabase). The song loops while you place it and "Next song" starts the next one, so Spotify never stops in the background (important on iPhone). Your Spotify repeat setting is restored afterwards. |
 | `NEXT_PUBLIC_FEATURE_ORIGINAL_YEAR` | Cards use the song's original release year: remixes/live/acoustic versions are dropped, re-releases of the same song merged, and years looked up on [MusicBrainz](https://musicbrainz.org) by ISRC (e.g. a 2011 remaster of a 1975 song shows 1975). Reissues it can't confirm are dropped. |
 | `NEXT_PUBLIC_FEATURE_PLAYLIST_DECK` | Build the deck from one of your own (or collaborative) playlists instead of your listening history. Asks Spotify for playlist access, so existing hosts reconnect once. |
+| `NEXT_PUBLIC_FEATURE_RIVER` | A second game mode, picked in the lobby: one shared timeline ("the river"). Every player places every song into it on their phone; once everyone has answered, the host screen reveals the year automatically and each correct answer scores a point. "Next song" adds the card to the river and plays the next one. First to 10 wins. The host can reveal early if someone wanders off. |
 
 Spotify apps created since February 2026 are in a stricter Development
 Mode: the owner needs Premium, at most 5 users can log in, and some

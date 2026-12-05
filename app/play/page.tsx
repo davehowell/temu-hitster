@@ -3,11 +3,14 @@ import { useState } from "react";
 import Link from "next/link";
 import { Panel, PlacementPreview, SongCard, Timeline } from "@/app/components/ui";
 import { TurnPanel, type TitleArtistBet } from "@/app/components/TurnPanel";
+import { RiverAnswer, RiverFinished, RiverReveal, RiverScores } from "@/app/components/River";
 import { useGame, useQueryParam } from "@/lib/game/useGame";
 import { getPlayerId } from "@/lib/game/identity";
 import { playerById, turnMode } from "@/lib/game/logic";
 import { lockPlacement, submitChallenge } from "@/lib/game/actions";
-import { saveGame } from "@/lib/game/rooms";
+import { saveGame, updateGame } from "@/lib/game/rooms";
+import { RIVER_TARGET, isRiver, riverScore, submitRiverAnswer } from "@/lib/game/river";
+import type { GameState, Player } from "@/lib/game/types";
 import { WINNING_CARD_COUNT } from "@/lib/config";
 
 export default function PlayPage() {
@@ -45,6 +48,8 @@ export default function PlayPage() {
       </Centered>
     );
   }
+
+  if (isRiver(game)) return <RiverPlay game={game} me={me} />;
 
   if (game.status === "finished") {
     const winner = game.winnerId ? playerById(game, game.winnerId) : null;
@@ -174,6 +179,59 @@ export default function PlayPage() {
         ))}
       </div>
 
+      {error && <p className="text-sm text-red-400">{error}</p>}
+    </div>
+  );
+}
+
+// River mode (FEATURE_RIVER): place each song in the shared timeline. The
+// answer is a compare-and-swap write, so answers sent at the same moment by
+// different phones all land.
+function RiverPlay({ game, me }: { game: GameState; me: Player }) {
+  const [error, setError] = useState<string | null>(null);
+  const round = game.river?.round;
+
+  async function answer(token: string, index: number) {
+    setError(null);
+    try {
+      const next = await updateGame(game.code, (g) => submitRiverAnswer(g, me.id, token, index));
+      const r = next?.river?.round;
+      if (!next || r?.token !== token || !(me.id in r.answers)) {
+        throw new Error("Too late — that song was already revealed.");
+      }
+    } catch (e) {
+      setError(String(e));
+      throw e;
+    }
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-xl space-y-4 p-4">
+      <div className="flex items-center justify-between text-sm">
+        <span className="font-bold" style={{ color: me.color }}>
+          {me.name}
+        </span>
+        <span className="text-white/50">
+          {riverScore(game, me.id)}/{RIVER_TARGET} · river
+        </span>
+      </div>
+      {game.status === "finished" || !round ? (
+        <RiverFinished game={game} myId={me.id} />
+      ) : (
+        <>
+          {round.reveal ? (
+            <RiverReveal game={game} myId={me.id} />
+          ) : (
+            <RiverAnswer
+              key={round.token}
+              game={game}
+              myId={me.id}
+              onAnswer={(i) => answer(round.token, i)}
+            />
+          )}
+          <RiverScores game={game} myId={me.id} />
+        </>
+      )}
       {error && <p className="text-sm text-red-400">{error}</p>}
     </div>
   );

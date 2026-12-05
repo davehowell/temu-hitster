@@ -28,7 +28,15 @@ export function useHostGame(
     const s = new HostSync(code, io, (state) => setView({ code, state }));
     sync.current = s;
     const stop = s.start();
+    // A host device that slept (or went offline) may have missed echoes.
+    const onWake = () => {
+      if (document.visibilityState === "visible") s.refresh();
+    };
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("online", onWake);
     return () => {
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("online", onWake);
       stop();
       if (sync.current === s) sync.current = null;
       // Forget the old board, so re-opening the same code (e.g. a new solo

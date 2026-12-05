@@ -27,6 +27,8 @@ export const FEATURE_SOLO = process.env.NEXT_PUBLIC_FEATURE_SOLO === "1";
 // Use original release years: drop remixes/live versions, look up the first
 // release year of remasters/compilations (MusicBrainz), merge duplicates.
 export const FEATURE_ORIGINAL_YEAR = process.env.NEXT_PUBLIC_FEATURE_ORIGINAL_YEAR === "1";
+// River mode: one shared timeline; everyone answers every song, then it reveals.
+export const FEATURE_RIVER = process.env.NEXT_PUBLIC_FEATURE_RIVER === "1";
 
 // Extra scopes the playlist deck needs (only requested when it's on).
 export const PLAYLIST_SCOPES = ["playlist-read-private", "playlist-read-collaborative"];

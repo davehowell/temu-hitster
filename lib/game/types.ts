@@ -53,6 +53,23 @@ export interface Round {
 
 export type GameStatus = "lobby" | "playing" | "finished";
 
+// River mode (FEATURE_RIVER): one shared timeline. Every player places each
+// song into it; the round reveals once everyone has answered.
+export interface RiverRound {
+  token: string; // the mystery card
+  answers: Record<string, number>; // playerId -> gap 0..timeline.length
+  reveal: { card: Card } | null; // right/wrong is derived from answers + year
+}
+
+export interface RiverState {
+  timeline: Card[]; // shared, sorted ascending by year
+  scores: Record<string, number>; // playerId -> correct answers
+  // Players who missed the last round (phone asleep, left): the round doesn't
+  // wait for them until they answer again.
+  away: string[];
+  round: RiverRound | null;
+}
+
 export interface GameState {
   code: string;
   status: GameStatus;
@@ -65,4 +82,7 @@ export interface GameState {
   round: Round | null;
   winnerId: string | null;
   createdAt: number;
+  // River mode only (absent = classic). In river mode `round` stays null and
+  // the river round lives in `river.round`.
+  river?: RiverState;
 }

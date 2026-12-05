@@ -12,6 +12,7 @@ import { TurnPanel, type TitleArtistBet } from "@/app/components/TurnPanel";
 import { SoloBoard } from "@/app/components/SoloBoard";
 import { YearOverride } from "@/app/components/YearOverride";
 import { PlaylistPicker } from "@/app/components/PlaylistPicker";
+import { RiverBoard } from "@/app/components/RiverBoard";
 import { beginLogin, isAuthed, logout } from "@/lib/spotify/auth";
 import { getProfile, type SpotifyProfile } from "@/lib/spotify/api";
 import { buildDeck, type DeckProgress } from "@/lib/spotify/deck";
@@ -48,10 +49,20 @@ import {
 } from "@/lib/game/actions";
 import { addHostPlayer, makePlayer, playerById } from "@/lib/game/logic";
 import { SOLO_CODE, clearSolo, readSolo, soloIO, writeSolo } from "@/lib/game/localGame";
+import {
+  adjustRiverYear,
+  isRiver,
+  nextRiver,
+  readyToReveal,
+  revealRiver,
+  startRiver,
+  submitRiverAnswer,
+} from "@/lib/game/river";
 import type { Card, GameState } from "@/lib/game/types";
 import {
   FEATURE_HOST_PLAYS,
   FEATURE_PLAYLIST_DECK,
+  FEATURE_RIVER,
   FEATURE_SOLO,
   SPOTIFY_CLIENT_ID,
   STARTING_TOKENS,
@@ -62,6 +73,9 @@ import {
 const HOST_ROOM_KEY = "hitster.host.room";
 // "I'm playing too" choice + name, remembered between games (FEATURE_HOST_PLAYS).
 const HOST_PLAYS_KEY = "hitster.host.plays";
+// Classic or River, remembered between games (FEATURE_RIVER).
+const HOST_MODE_KEY = "hitster.host.mode";
+type GameMode = "classic" | "river";
 
 interface HostSeat {
   on: boolean;
@@ -99,6 +113,7 @@ export default function HostPage() {
   const [playing, setPlaying] = useState(false);
   const [playBusy, setPlayBusy] = useState(false);
   const [hostSeat, setHostSeat] = useState<HostSeat>({ on: false, name: "" });
+  const [gameMode, setGameMode] = useState<GameMode>("classic");
   const [playError, setPlayError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // Solo actions in flight (start/next/pause), so double taps can't race.
@@ -143,6 +158,7 @@ export default function HostPage() {
         /* ignore a corrupt value */
       }
     }
+    if (FEATURE_RIVER && localStorage.getItem(HOST_MODE_KEY) === "river") setGameMode("river");
     // A solo game that ended without cleanup left Spotify on repeat-one.
     if (ok && savedRoom !== SOLO_CODE) restoreRepeat();
   }, []);
@@ -153,6 +169,15 @@ export default function HostPage() {
       localStorage.setItem(HOST_PLAYS_KEY, JSON.stringify(seat));
     } catch {
       /* storage full/blocked: the choice just isn't remembered */
+    }
+  }
+
+  function updateGameMode(mode: GameMode) {
+    setGameMode(mode);
+    try {
+      localStorage.setItem(HOST_MODE_KEY, mode);
+    } catch {
+      /* storage blocked: the choice just isn't remembered */
     }
   }
 
@@ -437,13 +462,17 @@ export default function HostPage() {
       const deckMap = loadDeckMap(code);
       // The host is seated inside the same write (FEATURE_HOST_PLAYS).
       const seatHost = FEATURE_HOST_PLAYS && hostSeat.on;
-      const started = await updateGame(code, (g) =>
-        g.status === "lobby"
-          ? startGame(seatHost ? addHostPlayer(g, hostSeat.name) : g, deckMap)
-          : null,
-      );
+      const river = FEATURE_RIVER && gameMode === "river";
+      const started = await updateGame(code, (g) => {
+        if (g.status !== "lobby") return null;
+        const seated = seatHost ? addHostPlayer(g, hostSeat.name) : g;
+        return river ? startRiver(seated, deckMap) : startGame(seated, deckMap);
+      });
       if (!started) throw new Error("This room no longer exists.");
       adopt(started); // don't wait for the realtime echo
+      // River: the first song starts right away; "Next song" plays the rest.
+      const first = started.river?.round?.token;
+      if (first) playToken(first).catch((e) => setError(String(e)));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -451,20 +480,26 @@ export default function HostPage() {
     }
   }
 
+  // Start a card on the chosen device — passing device_id activates it, no
+  // separate transfer needed (an extra transfer can bounce playback to the
+  // wrong device and grey out the Spotify app).
+  async function playToken(token: string) {
+    if (!code || !deviceId) throw new Error("Pick a playback device first.");
+    const card = loadDeckMap(code).get(token);
+    if (card) await playUri(deviceId, card.uri);
+    setPlaying(true);
+  }
+
   async function playMystery() {
-    if (!game?.round || !code || !deviceId) {
+    const token = game?.river?.round?.token ?? game?.round?.token;
+    if (!token || !code || !deviceId) {
       setError(!deviceId ? "Pick a playback device first." : null);
       return;
     }
     setPlayBusy(true);
     setError(null);
     try {
-      // Start directly on the chosen device — passing device_id activates it,
-      // no separate transfer needed (an extra transfer can bounce playback to
-      // the wrong device and grey out the Spotify app).
-      const card = loadDeckMap(code).get(game.round.token);
-      if (card) await playUri(deviceId, card.uri);
-      setPlaying(true);
+      await playToken(token);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -496,6 +531,65 @@ export default function HostPage() {
     }
     setPlaying(false);
     await dj((g, d) => computeReveal(g, d));
+  }
+
+  // --- River mode (FEATURE_RIVER) ---
+  // Every river write is compare-and-swap: players answer at the same moment,
+  // so whole-row saves would drop answers. The host's writes go through one
+  // queue so they land in order (a year fix typed just before "Next song").
+  // The host's view follows the realtime echo like everyone else's; there's
+  // no optimistic copy that could hide an answer that landed meanwhile.
+  const riverQueue = useRef<Promise<unknown>>(Promise.resolve());
+  function riverWrite(fn: (g: GameState) => GameState | null): Promise<GameState | null> {
+    const room = code;
+    const run = riverQueue.current.then(() => (room ? updateGame(room, fn) : null));
+    riverQueue.current = run.catch(() => undefined);
+    return run;
+  }
+
+  function riverReveal(token: string) {
+    if (!code) return;
+    const deckMap = loadDeckMap(code);
+    riverWrite((g) => revealRiver(g, deckMap, token)).catch((e) => setError(String(e)));
+  }
+
+  // Reveal on its own once everyone has answered. Keyed on the round and its
+  // readiness, so it fires once per change; if that write fails, the host's
+  // "Reveal" button is still there.
+  const riverToken = game?.river?.round?.token ?? null;
+  const riverReady = !!game && readyToReveal(game);
+  useEffect(() => {
+    if (riverReady && riverToken) riverReveal(riverToken);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [riverReady, riverToken]);
+
+  // Bank the points, deal the next song and play it (the song keeps playing
+  // through the reveal; this replaces it).
+  async function riverNext(token: string) {
+    setPlayBusy(true);
+    setError(null);
+    try {
+      const next = await riverWrite((g) => nextRiver(g, token));
+      const t = next?.status === "playing" ? next.river?.round?.token : null;
+      if (t && t !== token) await playToken(t);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setPlayBusy(false);
+    }
+  }
+
+  async function riverHostAnswer(token: string, index: number) {
+    try {
+      const next = await riverWrite((g) => submitRiverAnswer(g, g.hostId, token, index));
+      const r = next?.river?.round;
+      if (!next || r?.token !== token || !(next.hostId in r.answers)) {
+        throw new Error("Too late — that song was already revealed.");
+      }
+    } catch (e) {
+      setError(String(e));
+      throw e;
+    }
   }
 
   // ----- render -----
@@ -552,6 +646,27 @@ export default function HostPage() {
         onLock={soloLock}
         onAdjustYear={(y) => dj((g) => adjustYear(g, y))}
         onNext={soloNext}
+        onClose={closeRoom}
+      />
+    );
+  }
+
+  // A running river game → river board (FEATURE_RIVER).
+  if (code && game && game.status !== "lobby" && isRiver(game)) {
+    return (
+      <RiverBoard
+        game={game}
+        playing={playing}
+        busy={playBusy}
+        error={error}
+        onPlay={playMystery}
+        onPause={pauseMystery}
+        onReveal={riverReveal}
+        onNext={riverNext}
+        onAdjustYear={(token, y) =>
+          riverWrite((g) => adjustRiverYear(g, token, y)).catch((e) => setError(String(e)))
+        }
+        onHostAnswer={riverHostAnswer}
         onClose={closeRoom}
       />
     );
@@ -621,6 +736,29 @@ export default function HostPage() {
             )}
           </div>
         </div>
+        {FEATURE_RIVER && (
+          <Panel className="space-y-2">
+            <div className="text-sm font-semibold">Game mode</div>
+            <div className="grid grid-cols-2 gap-2">
+              {(["classic", "river"] as const).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => updateGameMode(m)}
+                  className={`rounded-lg px-3 py-2 text-sm ${
+                    gameMode === m ? "bg-accent/20 ring-1 ring-accent" : "bg-white/5"
+                  }`}
+                >
+                  {m === "classic" ? "Classic" : "River"}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-white/50">
+              {gameMode === "river"
+                ? `One shared timeline. Everyone places every song on their phone; it reveals once all have answered. First to ${WINNING_CARD_COUNT} correct wins.`
+                : `Take turns on your own timelines, with tokens and steals. First to ${WINNING_CARD_COUNT} cards wins.`}
+            </p>
+          </Panel>
+        )}
         {FEATURE_HOST_PLAYS && (
           <Panel className="space-y-2">
             <label className="flex items-center gap-2 text-sm font-semibold">

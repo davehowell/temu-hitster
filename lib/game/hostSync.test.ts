@@ -21,7 +21,7 @@ function fakeIO(initial: GameState | null) {
   return {
     io,
     writes,
-    finishLoad: () => loadResolve(initial),
+    finishLoad: (s: GameState | null = initial) => loadResolve(s),
     echo: (s: GameState) => listener?.(structuredClone(s)),
   };
 }
@@ -153,5 +153,42 @@ describe("HostSync.adopt", () => {
     expect(sync.current()?.turnPointer).toBe(1);
     await flush();
     expect(f.writes).toHaveLength(1); // only the save; adopt wrote nothing
+  });
+});
+
+describe("HostSync.refresh", () => {
+  it("re-reads the row and applies it when nothing happened meanwhile", async () => {
+    const { base, f, sync } = setup();
+    f.finishLoad();
+    await flush();
+    const missed = withTurn(base, 5); // an echo the sleeping device never got
+    sync.refresh();
+    f.finishLoad(missed);
+    await flush();
+    expect(sync.current()).toEqual(missed);
+  });
+
+  it("drops a re-read overtaken by an echo", async () => {
+    const { base, f, sync } = setup();
+    f.finishLoad();
+    await flush();
+    sync.refresh();
+    const newer = withTurn(base, 7);
+    f.echo(newer);
+    f.finishLoad(withTurn(base, 6)); // read before the echo's write
+    await flush();
+    expect(sync.current()).toEqual(newer);
+  });
+
+  it("does nothing while one of our writes is pending", async () => {
+    const { base, f, sync } = setup();
+    f.finishLoad();
+    await flush();
+    const mine = withTurn(base, 2);
+    sync.save(mine).catch(() => {});
+    sync.refresh();
+    f.finishLoad(withTurn(base, 9));
+    await flush();
+    expect(sync.current()).toEqual(mine);
   });
 });
