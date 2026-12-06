@@ -13,6 +13,12 @@ import { SoloBoard } from "@/app/components/SoloBoard";
 import { YearOverride } from "@/app/components/YearOverride";
 import { PlaylistPicker } from "@/app/components/PlaylistPicker";
 import { RiverBoard } from "@/app/components/RiverBoard";
+import {
+  EndGame,
+  OnlineDot,
+  RemovePlayer,
+  type RoomControlsProps,
+} from "@/app/components/RoomControls";
 import { beginLogin, isAuthed, logout } from "@/lib/spotify/auth";
 import { getProfile, type SpotifyProfile } from "@/lib/spotify/api";
 import { buildDeck, type DeckProgress } from "@/lib/spotify/deck";
@@ -38,6 +44,7 @@ import { getPlayerId } from "@/lib/game/identity";
 import { generateCode, createGame, updateGameRow } from "@/lib/game/rooms";
 import { useHostRoom, type HostApplied } from "@/lib/game/useHostRoom";
 import { useRoomPresence } from "@/lib/game/presence";
+import { endGame, removePlayer, skipTurn } from "@/lib/game/roster";
 import {
   adjustYear,
   commitAndNext,
@@ -65,6 +72,7 @@ import {
   FEATURE_PLAYLIST_DECK,
   FEATURE_GAME_LENGTH,
   FEATURE_RIVER,
+  FEATURE_ROOM_CONTROLS,
   FEATURE_SOLO,
   GAME_LENGTHS,
   SPOTIFY_CLIENT_ID,
@@ -133,9 +141,11 @@ export default function HostPage() {
 
   const solo = FEATURE_SOLO && code === SOLO_CODE;
   const { game, apply, current, show } = useHostRoom(code, solo);
-  // Who has the room open (River waits for connected players only).
-  const riverLive = !!game && isRiver(game) && game.status === "playing";
-  const online = useRoomPresence(riverLive ? code : null, riverLive ? game.hostId : null);
+  // Who has the room open: River waits for connected players only, and room
+  // controls show who's online (FEATURE_ROOM_CONTROLS).
+  const presenceOn =
+    !!game && !solo && game.status !== "finished" && (isRiver(game) || FEATURE_ROOM_CONTROLS);
+  const online = useRoomPresence(presenceOn ? code : null, presenceOn ? game.hostId : null);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
@@ -588,6 +598,22 @@ export default function HostPage() {
     if (token) dj((g) => commitAndNext(g, token));
   };
 
+  // --- Room controls (FEATURE_ROOM_CONTROLS) ---
+  const removeFromRoom = (playerId: string) => dj((g) => removePlayer(g, playerId));
+  const endForEveryone = () => dj((g) => endGame(g));
+  // The active player is away: their song stops and the next player gets a
+  // new card (press Play for it).
+  async function skipActive() {
+    const token = game?.round?.token;
+    if (!token) return;
+    if (deviceId && playing) await pause(deviceId).catch(() => {});
+    setPlaying(false);
+    await dj((g) => skipTurn(g, token));
+  }
+  const controls = FEATURE_ROOM_CONTROLS
+    ? { online, onRemove: removeFromRoom, onEnd: endForEveryone, onSkip: skipActive }
+    : undefined;
+
   // --- River mode (FEATURE_RIVER) ---
   // River writes go through apply like every host move: compare-and-swap on
   // the latest row, one at a time, so answers landing at the same moment are
@@ -708,6 +734,7 @@ export default function HostPage() {
         onAdjustYear={(token, y) => dj((g) => adjustRiverYear(g, token, y))}
         onHostAnswer={riverHostAnswer}
         onClose={closeRoom}
+        controls={controls}
       />
     );
   }
@@ -725,6 +752,7 @@ export default function HostPage() {
         onClose={closeRoom}
         onHostLock={hostLock}
         onHostChallenge={hostChallenge}
+        controls={controls}
         playing={playing}
         playBusy={playBusy}
         error={error}
@@ -761,7 +789,13 @@ export default function HostPage() {
                 className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2"
               >
                 <span className="h-3 w-3 rounded-full" style={{ background: p.color }} />
-                {p.name}
+                <span className="flex-1">{p.name}</span>
+                {controls && (
+                  <>
+                    <OnlineDot online={online} id={p.id} />
+                    <RemovePlayer name={p.name} onRemove={() => removeFromRoom(p.id)} />
+                  </>
+                )}
               </div>
             ))}
             {hostJoins && (
@@ -1058,6 +1092,7 @@ function DjBoard({
   onClose,
   onHostLock,
   onHostChallenge,
+  controls,
   playing,
   playBusy,
   error,
@@ -1072,6 +1107,8 @@ function DjBoard({
   // The host's own moves, when the host is also a player.
   onHostLock: (token: string, index: number, bet: TitleArtistBet | null) => Promise<void>;
   onHostChallenge: (token: string, index: number) => Promise<void>;
+  // FEATURE_ROOM_CONTROLS: presence, remove, end game, skip a turn.
+  controls?: RoomControlsProps;
   playing: boolean;
   playBusy: boolean;
   error: string | null;
@@ -1081,8 +1118,10 @@ function DjBoard({
     return (
       <Centered>
         <div className="space-y-4 text-center">
-          <div className="text-5xl">🏆</div>
-          <h1 className="text-3xl font-black">{winner?.name ?? "Someone"} wins!</h1>
+          <div className="text-5xl">{winner ? "🏆" : "🏁"}</div>
+          <h1 className="text-3xl font-black">
+            {winner ? `${winner.name} wins!` : "Game over — no winner"}
+          </h1>
           {winner && <p className="text-white/60">First to {gameTarget(game)} cards.</p>}
           <Button onClick={onClose}>New game</Button>
         </div>
@@ -1103,9 +1142,12 @@ function DjBoard({
         <span className="font-mono text-xs tracking-widest text-white/40">
           room {game.code}
         </span>
-        <button onClick={onClose} className="text-xs text-white/40 underline">
-          close room
-        </button>
+        <span className="flex items-center gap-3">
+          {controls && <EndGame onEnd={controls.onEnd} />}
+          <button onClick={onClose} className="text-xs text-white/40 underline">
+            close room
+          </button>
+        </span>
       </div>
       <div className="text-center">
         <div className="text-xs uppercase tracking-wider text-white/40">Now playing for</div>
@@ -1157,6 +1199,11 @@ function DjBoard({
             <div className="text-xs text-white/50">
               {playBusy ? "working…" : playing ? "♪ Playing" : "Paused"}
             </div>
+            {controls && round?.phase === "listening" && active && (
+              <button onClick={controls.onSkip} className="text-xs text-white/50 underline">
+                {active.name} is away? Skip their turn
+              </button>
+            )}
             {/* Show where the active player locked the card, so it can be contested. */}
             {round?.phase === "challenging" && round.proposedIndex !== null && active && (
               <div className="w-full space-y-1">
@@ -1204,6 +1251,12 @@ function DjBoard({
               <span className="text-white/40">
                 {p.timeline.length}/{gameTarget(game)} · {p.tokens}🪙
               </span>
+              {controls && (
+                <span className="ml-auto flex items-center gap-2">
+                  <OnlineDot online={controls.online} id={p.id} />
+                  <RemovePlayer name={p.name} onRemove={() => controls.onRemove(p.id)} />
+                </span>
+              )}
             </div>
             <Timeline cards={p.timeline} />
           </div>

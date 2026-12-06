@@ -44,7 +44,9 @@ function drawToken(state: GameState): string | null {
   return t;
 }
 
-function beginRound(state: GameState): GameState {
+// Deal the next card to the player at turnPointer (or finish if the deck is
+// out). Mutates `state`: call it on a copy.
+export function beginRound(state: GameState): GameState {
   const token = drawToken(state);
   if (!token) {
     // Ran out of songs — whoever has the most cards wins.

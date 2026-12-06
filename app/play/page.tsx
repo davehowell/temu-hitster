@@ -11,28 +11,70 @@ import { lockPlacement, submitChallenge } from "@/lib/game/actions";
 import { applyToGame } from "@/lib/game/rooms";
 import { isRiver, riverScore, submitRiverAnswer } from "@/lib/game/river";
 import { useRoomPresence } from "@/lib/game/presence";
+import { removePlayer } from "@/lib/game/roster";
+import { ConfirmAction } from "@/app/components/RoomControls";
+import { FEATURE_ROOM_CONTROLS } from "@/lib/config";
 import type { GameState, Player } from "@/lib/game/types";
+
+// Set when this browser leaves a room, so the page can say so afterwards.
+const leftKey = (code: string) => `hitster.left.${code}`;
 
 export default function PlayPage() {
   const code = useQueryParam("code");
   const { game, offer } = useGame(code);
   const [error, setError] = useState<string | null>(null);
+  const myId = typeof window !== "undefined" ? getPlayerId() : "";
+  const seated = !!game && !!playerById(game, myId);
+  // Announce this phone (River waits for connected players; room controls
+  // show the host who's online).
+  const presenceOn =
+    seated && game!.status !== "finished" && (isRiver(game!) || FEATURE_ROOM_CONTROLS);
+  const online = useRoomPresence(presenceOn ? code : null, presenceOn ? myId : null);
 
   if (!game) {
     return <Centered>Connecting to the game…</Centered>;
   }
 
-  const myId = typeof window !== "undefined" ? getPlayerId() : "";
   const me = playerById(game, myId);
 
+  // Leave the room or game (FEATURE_ROOM_CONTROLS). Remembered for this tab,
+  // so the page can say "you left" rather than "you're not in this game".
+  async function leave() {
+    if (!game) return;
+    try {
+      const { row } = await applyToGame(game.code, (g) => removePlayer(g, myId));
+      try {
+        sessionStorage.setItem(leftKey(game.code), "1");
+      } catch {
+        /* storage blocked: the message is just less specific */
+      }
+      if (row) offer(row.state, row.version);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  const leaveButton = (label: string, question: string) =>
+    FEATURE_ROOM_CONTROLS ? (
+      <div className="text-center">
+        <ConfirmAction label={label} question={question} confirmLabel="Leave" onConfirm={leave} />
+      </div>
+    ) : null;
+
   if (!me) {
+    const left = typeof window !== "undefined" && sessionStorage.getItem(leftKey(game.code)) === "1";
     return (
       <Centered>
-        <div className="text-center">
-          <p>You&apos;re not in this game.</p>
-          <Link href={`/join?code=${code ?? ""}`} className="text-accent underline">
-            Join it
-          </Link>
+        <div className="space-y-2 text-center">
+          <p>{left ? "You've left this game." : "You're not in this game."}</p>
+          {game.status === "lobby" ? (
+            <Link href={`/join?code=${code ?? ""}`} className="text-accent underline">
+              {left ? "Join again" : "Join it"}
+            </Link>
+          ) : (
+            <Link href="/" className="text-accent underline">
+              Back to the start
+            </Link>
+          )}
         </div>
       </Centered>
     );
@@ -41,15 +83,29 @@ export default function PlayPage() {
   if (game.status === "lobby") {
     return (
       <Centered>
-        <div className="space-y-2 text-center">
-          <div className="text-xl font-bold">You&apos;re in, {me.name}!</div>
-          <p className="text-white/50">Waiting for the host to start…</p>
+        <div className="space-y-4 text-center">
+          <div className="space-y-2">
+            <div className="text-xl font-bold">You&apos;re in, {me.name}!</div>
+            <p className="text-white/50">Waiting for the host to start…</p>
+          </div>
+          {leaveButton("leave room", "Leave the room?")}
+          {error && <p className="text-sm text-red-400">{error}</p>}
         </div>
       </Centered>
     );
   }
 
-  if (isRiver(game)) return <RiverPlay game={game} me={me} onRow={offer} />;
+  if (isRiver(game)) {
+    return (
+      <RiverPlay
+        game={game}
+        me={me}
+        online={online}
+        onRow={offer}
+        leave={leaveButton("leave game", "Leave the game? You can't rejoin until the next one.")}
+      />
+    );
+  }
 
   if (game.status === "finished") {
     const winner = game.winnerId ? playerById(game, game.winnerId) : null;
@@ -59,7 +115,7 @@ export default function PlayPage() {
         <div className="space-y-3 text-center">
           <div className="text-5xl">{iWon ? "🎉" : "🏁"}</div>
           <div className="text-2xl font-black">
-            {iWon ? "You win!" : `${winner?.name ?? "Someone"} wins`}
+            {iWon ? "You win!" : winner ? `${winner.name} wins` : "Game over"}
           </div>
         </div>
       </Centered>
@@ -185,6 +241,7 @@ export default function PlayPage() {
       </div>
 
       {error && <p className="text-sm text-red-400">{error}</p>}
+      {leaveButton("leave game", "Leave the game? You can't rejoin until the next one.")}
     </div>
   );
 }
@@ -195,17 +252,19 @@ export default function PlayPage() {
 function RiverPlay({
   game,
   me,
+  online,
   onRow,
+  leave,
 }: {
   game: GameState;
   me: Player;
+  online: Set<string> | null; // who has the game open (presence)
   onRow: (state: GameState, version: string) => void;
+  leave: React.ReactNode; // the leave button, when room controls are on
 }) {
   // An error belongs to the song it happened on, so it clears on the next one.
   const [error, setError] = useState<{ token: string; message: string } | null>(null);
   const round = game.river?.round;
-  // Announce this phone, and see who else is here (River waits for connected players).
-  const online = useRoomPresence(game.status === "playing" ? game.code : null, me.id);
 
   async function answer(token: string, index: number) {
     setError(null);
@@ -252,6 +311,7 @@ function RiverPlay({
       {error && error.token === round?.token && (
         <p className="text-sm text-red-400">{error.message}</p>
       )}
+      {game.status === "playing" && leave}
     </div>
   );
 }

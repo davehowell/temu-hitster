@@ -14,6 +14,7 @@ import {
   RiverTimeline,
   names,
 } from "@/app/components/River";
+import { EndGame, type RoomControlsProps } from "@/app/components/RoomControls";
 import { gameTarget, playerById } from "@/lib/game/logic";
 import { answeredCount, riverResults, riverScore, waitingOn } from "@/lib/game/river";
 import type { GameState } from "@/lib/game/types";
@@ -31,6 +32,7 @@ export function RiverBoard({
   onAdjustYear,
   onHostAnswer,
   onClose,
+  controls,
 }: {
   game: GameState;
   online: Set<string> | null; // who has the room open (presence)
@@ -45,6 +47,7 @@ export function RiverBoard({
   // The host's own answer, when the host is seated as a player.
   onHostAnswer: (token: string, index: number) => Promise<void>;
   onClose: () => void;
+  controls?: RoomControlsProps; // FEATURE_ROOM_CONTROLS
 }) {
   const river = game.river;
   if (game.status === "finished" || !river?.round) {
@@ -75,9 +78,12 @@ export function RiverBoard({
         <span className="font-mono text-xs tracking-widest text-white/40">
           room {game.code} · river · song {game.drawIndex - 1}
         </span>
-        <button onClick={onClose} className="text-xs text-white/40 underline">
-          close room
-        </button>
+        <span className="flex items-center gap-3">
+          {controls && <EndGame onEnd={controls.onEnd} />}
+          <button onClick={onClose} className="text-xs text-white/40 underline">
+            close room
+          </button>
+        </span>
       </div>
 
       <Panel className="flex flex-col items-center gap-3">
@@ -132,7 +138,7 @@ export function RiverBoard({
         </Panel>
       )}
 
-      <RiverScores game={game} myId={me} online={online} />
+      <RiverScores game={game} myId={me} online={online} onRemove={controls?.onRemove} />
       {error && <p className="text-sm text-red-400">{error}</p>}
     </div>
   );

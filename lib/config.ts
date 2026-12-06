@@ -31,6 +31,9 @@ export const FEATURE_ORIGINAL_YEAR = process.env.NEXT_PUBLIC_FEATURE_ORIGINAL_YE
 export const FEATURE_RIVER = process.env.NEXT_PUBLIC_FEATURE_RIVER === "1";
 // Game length: the host picks "first to N" (default WINNING_CARD_COUNT).
 export const FEATURE_GAME_LENGTH = process.env.NEXT_PUBLIC_FEATURE_GAME_LENGTH === "1";
+// Room controls: players can leave; the host can remove or skip a player and
+// end the game for everyone; who's online is shown.
+export const FEATURE_ROOM_CONTROLS = process.env.NEXT_PUBLIC_FEATURE_ROOM_CONTROLS === "1";
 
 // Extra scopes the playlist deck needs (only requested when it's on).
 export const PLAYLIST_SCOPES = ["playlist-read-private", "playlist-read-collaborative"];

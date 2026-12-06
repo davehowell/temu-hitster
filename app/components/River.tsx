@@ -4,6 +4,7 @@
 // and the room's realtime echo brings everyone up to date.
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Button, Panel, SongCard } from "@/app/components/ui";
+import { RemovePlayer } from "@/app/components/RoomControls";
 import { insertSorted } from "@/lib/game/logic";
 import { gameTarget } from "@/lib/game/logic";
 import {
@@ -200,10 +201,12 @@ export function RiverScores({
   game,
   myId,
   online = null,
+  onRemove,
 }: {
   game: GameState;
   myId?: string;
   online?: Set<string> | null;
+  onRemove?: (playerId: string) => Promise<unknown> | void; // host, room controls
 }) {
   const round = game.river?.round;
   const results = riverResults(game);
@@ -234,6 +237,7 @@ export function RiverScores({
             <span className="w-12 text-right tabular-nums text-white/60">
               {shown(p.id)}/{gameTarget(game)}
             </span>
+            {onRemove && <RemovePlayer name={p.name} onRemove={() => onRemove(p.id)} />}
           </div>
         );
       })}
