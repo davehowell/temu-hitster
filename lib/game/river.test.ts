@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  RIVER_TARGET,
   adjustRiverYear,
   answeredCount,
   isRiver,
@@ -14,6 +13,7 @@ import {
   waitingOn,
 } from "./river";
 import { addHostPlayer } from "./logic";
+import { WINNING_CARD_COUNT } from "@/lib/config";
 import { card, deckOf, lobby } from "./fixtures.test-util";
 import type { GameState } from "./types";
 
@@ -169,7 +169,7 @@ describe("nextRiver", () => {
     let g = started();
     g = submitRiverAnswer(g, "b", "m1", 1)!;
     g = revealRiver(g, deck, "m1")!;
-    g.river!.scores.b = RIVER_TARGET - 1;
+    g.river!.scores.b = WINNING_CARD_COUNT - 1;
     const n = nextRiver(g, "m1")!;
     expect(n.status).toBe("finished");
     expect(n.winnerId).toBe("b");
@@ -213,3 +213,18 @@ describe("adjustRiverYear input checks", () => {
     expect(adjustRiverYear(r, "m1", 1975.5)).toBeNull();
   });
 });
+
+describe("a shorter game (target)", () => {
+  it("ends at the game's target instead of the default", () => {
+    let g = startRiver({ ...lobby(["a", "b"], cards), target: 2 }, deck)!;
+    for (const t of ["m1", "m2"]) {
+      g = submitRiverAnswer(g, "a", t, t === "m1" ? 1 : 0)!; // 1990 after 1980; 1970 first
+      g = revealRiver(g, deck, t)!;
+      g = nextRiver(g, t)!;
+    }
+    expect(g.river!.scores.a).toBe(2);
+    expect(g.status).toBe("finished");
+    expect(g.winnerId).toBe("a");
+  });
+});
+

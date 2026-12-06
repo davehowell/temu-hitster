@@ -48,7 +48,7 @@ import {
   startGame,
   submitChallenge,
 } from "@/lib/game/actions";
-import { addHostPlayer, makePlayer, playerById } from "@/lib/game/logic";
+import { addHostPlayer, gameTarget, makePlayer, playerById } from "@/lib/game/logic";
 import { SOLO_CODE, clearSolo, readSolo, writeSolo } from "@/lib/game/localGame";
 import {
   adjustRiverYear,
@@ -63,8 +63,10 @@ import type { Card, GameState } from "@/lib/game/types";
 import {
   FEATURE_HOST_PLAYS,
   FEATURE_PLAYLIST_DECK,
+  FEATURE_GAME_LENGTH,
   FEATURE_RIVER,
   FEATURE_SOLO,
+  GAME_LENGTHS,
   SPOTIFY_CLIENT_ID,
   STARTING_TOKENS,
   WINNING_CARD_COUNT,
@@ -77,6 +79,8 @@ const HOST_ROOM_KEY = "hitster.host.room";
 const HOST_PLAYS_KEY = "hitster.host.plays";
 // Classic or River, remembered between games (FEATURE_RIVER).
 const HOST_MODE_KEY = "hitster.host.mode";
+// "First to N", remembered between games (FEATURE_GAME_LENGTH).
+const HOST_TARGET_KEY = "hitster.host.target";
 type GameMode = "classic" | "river";
 
 interface HostSeat {
@@ -116,6 +120,7 @@ export default function HostPage() {
   const [playBusy, setPlayBusy] = useState(false);
   const [hostSeat, setHostSeat] = useState<HostSeat>({ on: false, name: "" });
   const [gameMode, setGameMode] = useState<GameMode>("classic");
+  const [target, setTarget] = useState(WINNING_CARD_COUNT);
   const [playError, setPlayError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // Solo actions in flight (start/next/pause), so double taps can't race.
@@ -164,6 +169,10 @@ export default function HostPage() {
       }
     }
     if (FEATURE_RIVER && localStorage.getItem(HOST_MODE_KEY) === "river") setGameMode("river");
+    if (FEATURE_GAME_LENGTH) {
+      const saved = Number(localStorage.getItem(HOST_TARGET_KEY));
+      if (GAME_LENGTHS.includes(saved)) setTarget(saved);
+    }
     // A solo game that ended without cleanup left Spotify on repeat-one.
     if (ok && savedRoom !== SOLO_CODE) restoreRepeat();
   }, []);
@@ -176,6 +185,18 @@ export default function HostPage() {
       /* storage full/blocked: the choice just isn't remembered */
     }
   }
+
+  function updateTarget(n: number) {
+    setTarget(n);
+    try {
+      localStorage.setItem(HOST_TARGET_KEY, String(n));
+    } catch {
+      /* storage blocked: the choice just isn't remembered */
+    }
+  }
+  // The game's "first to N", only when the host can choose it.
+  const withTarget = (g: GameState): GameState =>
+    FEATURE_GAME_LENGTH ? { ...g, target } : g;
 
   function updateGameMode(mode: GameMode) {
     setGameMode(mode);
@@ -338,7 +359,7 @@ export default function HostPage() {
         createdAt: Date.now(),
       };
       saveDeck(SOLO_CODE, deck);
-      started = startGame(lobby, new Map(deck.map((c) => [c.token, c])));
+      started = startGame(withTarget(lobby), new Map(deck.map((c) => [c.token, c])));
       writeSolo(started);
       localStorage.setItem(SOLO_DEVICE_KEY, deviceId);
       localStorage.setItem(HOST_ROOM_KEY, SOLO_CODE);
@@ -488,7 +509,7 @@ export default function HostPage() {
       const river = FEATURE_RIVER && gameMode === "river";
       const row = await updateGameRow(code, (g) => {
         if (g.status !== "lobby") return null;
-        const seated = seatHost ? addHostPlayer(g, hostSeat.name) : g;
+        const seated = withTarget(seatHost ? addHostPlayer(g, hostSeat.name) : g);
         return river ? startRiver(seated, deckMap) : startGame(seated, deckMap);
       });
       if (!row) throw new Error("This room no longer exists.");
@@ -773,9 +794,26 @@ export default function HostPage() {
             </div>
             <p className="text-xs text-white/50">
               {gameMode === "river"
-                ? `One shared timeline. Everyone places every song on their phone; it reveals once all have answered. First to ${WINNING_CARD_COUNT} correct wins.`
-                : `Take turns on your own timelines, with tokens and steals. First to ${WINNING_CARD_COUNT} cards wins.`}
+                ? `One shared timeline. Everyone places every song on their phone; it reveals once all have answered. First to ${FEATURE_GAME_LENGTH ? target : WINNING_CARD_COUNT} correct wins.`
+                : `Take turns on your own timelines, with tokens and steals. First to ${FEATURE_GAME_LENGTH ? target : WINNING_CARD_COUNT} cards wins.`}
             </p>
+          </Panel>
+        )}
+        {FEATURE_GAME_LENGTH && (
+          <Panel className="space-y-2">
+            <TargetPicker value={target} onChange={updateTarget} />
+            {(() => {
+              // A rough "will the deck last?" check for the chosen length.
+              const players = seated || 1;
+              const river = FEATURE_RIVER && gameMode === "river";
+              const needed = river ? target * 4 + 1 : players * (target * 2 + 1);
+              return game.deckTokens.length < needed ? (
+                <p className="text-xs text-yellow-300">
+                  {game.deckTokens.length} songs may run out before anyone gets to {target}.
+                  A shorter game would be safer.
+                </p>
+              ) : null;
+            })()}
           </Panel>
         )}
         {FEATURE_HOST_PLAYS && (
@@ -939,6 +977,7 @@ export default function HostPage() {
       </Button>
       {FEATURE_SOLO && (
         <div className="space-y-1">
+          {FEATURE_GAME_LENGTH && <TargetPicker value={target} onChange={updateTarget} />}
           <Button
             variant="ghost"
             className="w-full"
@@ -1044,7 +1083,7 @@ function DjBoard({
         <div className="space-y-4 text-center">
           <div className="text-5xl">🏆</div>
           <h1 className="text-3xl font-black">{winner?.name ?? "Someone"} wins!</h1>
-          <p className="text-white/60">First to {WINNING_CARD_COUNT} cards.</p>
+          {winner && <p className="text-white/60">First to {gameTarget(game)} cards.</p>}
           <Button onClick={onClose}>New game</Button>
         </div>
       </Centered>
@@ -1163,7 +1202,7 @@ function DjBoard({
               <span className="h-3 w-3 rounded-full" style={{ background: p.color }} />
               <span className="font-semibold">{p.name}</span>
               <span className="text-white/40">
-                {p.timeline.length}/{WINNING_CARD_COUNT} · {p.tokens}🪙
+                {p.timeline.length}/{gameTarget(game)} · {p.tokens}🪙
               </span>
             </div>
             <Timeline cards={p.timeline} />
@@ -1171,6 +1210,29 @@ function DjBoard({
         ))}
       </div>
       {error && <p className="text-sm text-red-400">{error}</p>}
+    </div>
+  );
+}
+
+// "First to N" chips (FEATURE_GAME_LENGTH): cards in classic and solo,
+// correct answers in river.
+function TargetPicker({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <div className="space-y-1">
+      <div className="text-sm font-semibold">First to</div>
+      <div className="grid grid-cols-4 gap-2">
+        {GAME_LENGTHS.map((n) => (
+          <button
+            key={n}
+            onClick={() => onChange(n)}
+            className={`rounded-lg px-3 py-2 text-sm tabular-nums ${
+              value === n ? "bg-accent/20 ring-1 ring-accent" : "bg-white/5"
+            }`}
+          >
+            {n}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

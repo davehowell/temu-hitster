@@ -8,11 +8,7 @@
 // Every transition names the round's card token for the same reason: a write
 // meant for one song can never land on the next.
 import type { Card, GameState, Player } from "./types";
-import { insertSorted, isPlacementCorrect } from "./logic";
-import { WINNING_CARD_COUNT } from "@/lib/config";
-
-// First to this many correct answers wins.
-export const RIVER_TARGET = WINNING_CARD_COUNT;
+import { gameTarget, insertSorted, isPlacementCorrect } from "./logic";
 
 export function isRiver(g: GameState): boolean {
   return !!g.river;
@@ -153,7 +149,8 @@ export function nextRiver(input: GameState, token: string): GameState | null {
     if (results[p.id]) river.scores[p.id] = (river.scores[p.id] ?? 0) + 1;
   }
   river.timeline = insertSorted(river.timeline, round.reveal.card);
-  if (Math.max(0, ...Object.values(river.scores)) >= RIVER_TARGET) return finish(state);
+  // First to the game's target (correct answers) wins.
+  if (Math.max(0, ...Object.values(river.scores)) >= gameTarget(state)) return finish(state);
   const next = draw(state);
   if (!next) return finish(state);
   river.round = { token: next, answers: {}, reveal: null };

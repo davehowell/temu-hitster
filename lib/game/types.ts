@@ -79,6 +79,9 @@ export interface GameState {
   round: Round | null;
   winnerId: string | null;
   createdAt: number;
+  // First to this many (cards in classic, correct answers in river). Absent =
+  // the default (WINNING_CARD_COUNT). Set by FEATURE_GAME_LENGTH.
+  target?: number;
   // River mode only (absent = classic). In river mode `round` stays null and
   // the river round lives in `river.round`.
   river?: RiverState;

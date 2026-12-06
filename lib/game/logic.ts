@@ -81,8 +81,14 @@ export function addHostPlayer(state: GameState, name: string): GameState {
   return next;
 }
 
-export function hasWon(player: Player): boolean {
-  return player.timeline.length >= WINNING_CARD_COUNT;
+// How many wins the game: cards on your timeline in classic, correct answers
+// in river. Games started without a choice use the default.
+export function gameTarget(g: Pick<GameState, "target">): number {
+  return g.target ?? WINNING_CARD_COUNT;
+}
+
+export function hasWon(player: Player, target = WINNING_CARD_COUNT): boolean {
+  return player.timeline.length >= target;
 }
 
 export function playerById(state: GameState, id: string): Player | undefined {

@@ -14,8 +14,8 @@ import {
   RiverTimeline,
   names,
 } from "@/app/components/River";
-import { playerById } from "@/lib/game/logic";
-import { RIVER_TARGET, answeredCount, riverResults, riverScore, waitingOn } from "@/lib/game/river";
+import { gameTarget, playerById } from "@/lib/game/logic";
+import { answeredCount, riverResults, riverScore, waitingOn } from "@/lib/game/river";
 import type { GameState } from "@/lib/game/types";
 
 export function RiverBoard({
@@ -66,7 +66,7 @@ export function RiverBoard({
   const results = riverResults(game);
   const endsNow =
     !!reveal &&
-    (game.players.some((p) => riverScore(game, p.id) + (results[p.id] ? 1 : 0) >= RIVER_TARGET) ||
+    (game.players.some((p) => riverScore(game, p.id) + (results[p.id] ? 1 : 0) >= gameTarget(game)) ||
       game.drawIndex >= game.deckTokens.length);
 
   return (

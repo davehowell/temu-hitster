@@ -166,3 +166,17 @@ describe("reveal and commit", () => {
     expect(next.winnerId).toBe(active);
   });
 });
+
+describe("game length (target)", () => {
+  it("classic ends when a player reaches the game's target", () => {
+    const cards = [card("s1", 1970), card("s2", 1980), card("m1", 1990), card("m2", 2000), card("m3", 2010)];
+    const deck = deckOf(cards);
+    let g = startGame({ ...lobby(["a", "b"], cards), target: 2 }, deck);
+    const active = g.round!.activePlayerId;
+    g = computeReveal(lockPlacement(g, active, 1, null), deck); // 1990 after the starter
+    g = commitAndNext(g, g.round!.token);
+    expect(g.status).toBe("finished");
+    expect(g.winnerId).toBe(active);
+  });
+});
+

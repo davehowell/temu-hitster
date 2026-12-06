@@ -9,7 +9,7 @@ import { YearOverride } from "@/app/components/YearOverride";
 import { soloStats } from "@/lib/game/localGame";
 import { playerById } from "@/lib/game/logic";
 import type { GameState } from "@/lib/game/types";
-import { WINNING_CARD_COUNT } from "@/lib/config";
+import { gameTarget } from "@/lib/game/logic";
 
 export function SoloBoard({
   game,
@@ -42,13 +42,13 @@ export function SoloBoard({
 
   if (game.status === "finished" || !me) {
     const { turns, hits, misses } = soloStats(game);
-    const won = (me?.timeline.length ?? 0) >= WINNING_CARD_COUNT;
+    const won = (me?.timeline.length ?? 0) >= gameTarget(game);
     return (
       <main className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-md space-y-4 text-center">
           <div className="text-5xl">{won ? "🏆" : "🏁"}</div>
           <h1 className="text-3xl font-black">
-            {won ? `${WINNING_CARD_COUNT} cards!` : "Deck finished"}
+            {won ? `${gameTarget(game)} cards!` : "Deck finished"}
           </h1>
           <p className="text-white/60">
             {turns} {turns === 1 ? "song" : "songs"} · {hits} right · {misses} wrong
@@ -68,7 +68,7 @@ export function SoloBoard({
       <div className="flex items-center justify-between text-sm">
         <span className="font-bold text-accent">Solo</span>
         <span className="text-white/50">
-          {me.timeline.length}/{WINNING_CARD_COUNT} cards · {me.tokens}🪙
+          {me.timeline.length}/{gameTarget(game)} cards · {me.tokens}🪙
         </span>
         <button onClick={onClose} className="text-xs text-white/40 underline">
           quit

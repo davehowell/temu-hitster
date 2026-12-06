@@ -5,8 +5,8 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Button, Panel, SongCard } from "@/app/components/ui";
 import { insertSorted } from "@/lib/game/logic";
+import { gameTarget } from "@/lib/game/logic";
 import {
-  RIVER_TARGET,
   answeredCount,
   riverLeaders,
   riverResults,
@@ -211,7 +211,7 @@ export function RiverScores({
   const order = [...game.players].sort((a, b) => shown(b.id) - shown(a.id));
   return (
     <Panel className="space-y-2">
-      <div className="text-xs text-white/50">First to {RIVER_TARGET} wins</div>
+      <div className="text-xs text-white/50">First to {gameTarget(game)} wins</div>
       {order.map((p) => {
         const status = !round ? null : round.reveal ? (
           results[p.id] ? (
@@ -232,7 +232,7 @@ export function RiverScores({
             <span className="flex-1 font-semibold">{p.id === myId ? "You" : p.name}</span>
             <span className="text-xs">{status}</span>
             <span className="w-12 text-right tabular-nums text-white/60">
-              {shown(p.id)}/{RIVER_TARGET}
+              {shown(p.id)}/{gameTarget(game)}
             </span>
           </div>
         );

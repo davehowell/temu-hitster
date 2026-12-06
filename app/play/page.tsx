@@ -6,13 +6,12 @@ import { TurnPanel, type TitleArtistBet } from "@/app/components/TurnPanel";
 import { RiverAnswer, RiverFinished, RiverReveal, RiverScores } from "@/app/components/River";
 import { useGame, useQueryParam } from "@/lib/game/useGame";
 import { getPlayerId } from "@/lib/game/identity";
-import { playerById, turnMode } from "@/lib/game/logic";
+import { gameTarget, playerById, turnMode } from "@/lib/game/logic";
 import { lockPlacement, submitChallenge } from "@/lib/game/actions";
 import { applyToGame } from "@/lib/game/rooms";
-import { RIVER_TARGET, isRiver, riverScore, submitRiverAnswer } from "@/lib/game/river";
+import { isRiver, riverScore, submitRiverAnswer } from "@/lib/game/river";
 import { useRoomPresence } from "@/lib/game/presence";
 import type { GameState, Player } from "@/lib/game/types";
-import { WINNING_CARD_COUNT } from "@/lib/config";
 
 export default function PlayPage() {
   const code = useQueryParam("code");
@@ -106,7 +105,7 @@ export default function PlayPage() {
           {me.name}
         </span>
         <span className="text-white/50">
-          {me.timeline.length}/{WINNING_CARD_COUNT} cards · {me.tokens}🪙
+          {me.timeline.length}/{gameTarget(game)} cards · {me.tokens}🪙
         </span>
       </div>
 
@@ -177,7 +176,7 @@ export default function PlayPage() {
                 {p.id === myId ? "You" : p.name}
               </span>
               <span className="text-white/40">
-                {p.timeline.length}/{WINNING_CARD_COUNT} · {p.tokens}🪙
+                {p.timeline.length}/{gameTarget(game)} · {p.tokens}🪙
               </span>
             </div>
             <Timeline cards={p.timeline} />
@@ -229,7 +228,7 @@ function RiverPlay({
           {me.name}
         </span>
         <span className="text-white/50">
-          {riverScore(game, me.id)}/{RIVER_TARGET} · river
+          {riverScore(game, me.id)}/{gameTarget(game)} · river
         </span>
       </div>
       {game.status === "finished" || !round ? (

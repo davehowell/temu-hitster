@@ -5,6 +5,7 @@ import type { Card, Challenge, GameState } from "./types";
 import {
   insertSorted,
   isPlacementCorrect,
+  gameTarget,
   hasWon,
   nextTurnPointer,
   playerById,
@@ -227,7 +228,7 @@ export function commitAndNext(input: GameState, token?: string): GameState {
       if (keeper) {
         keeper.timeline = insertSorted(keeper.timeline, r.card);
         r.committed = true;
-        if (hasWon(keeper)) {
+        if (hasWon(keeper, gameTarget(state))) {
           state.status = "finished";
           state.winnerId = keeper.id;
           return state;

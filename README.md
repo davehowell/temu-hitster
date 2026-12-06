@@ -157,6 +157,7 @@ deploy) to `1`:
 | `NEXT_PUBLIC_FEATURE_ORIGINAL_YEAR` | Cards use the song's original release year: remixes/live/acoustic versions are dropped, re-releases of the same song merged, and years looked up on [MusicBrainz](https://musicbrainz.org) by ISRC (e.g. a 2011 remaster of a 1975 song shows 1975). Reissues it can't confirm are dropped. |
 | `NEXT_PUBLIC_FEATURE_PLAYLIST_DECK` | Build the deck from one of your own (or collaborative) playlists instead of your listening history. Asks Spotify for playlist access, so existing hosts reconnect once. |
 | `NEXT_PUBLIC_FEATURE_RIVER` | A second game mode, picked in the lobby: one shared timeline ("the river"). Every player places every song into it on their phone; once everyone has answered, the host screen reveals the year automatically and each correct answer scores a point. "Next song" adds the card to the river and plays the next one. First to 10 wins. It waits for everyone whose phone has the game open (Supabase presence), so a phone that sleeps or drops off isn't waited for; the host can also reveal early. |
+| `NEXT_PUBLIC_FEATURE_GAME_LENGTH` | "First to" 5, 7, 10 or 15 in the lobby (and beside "Play solo"), remembered. Cards in classic and solo, correct answers in River. The lobby warns when the deck looks too small for the chosen length. Default 10, as before. |
 
 Spotify apps created since February 2026 are in a stricter Development
 Mode: the owner needs Premium, at most 5 users can log in, and some
