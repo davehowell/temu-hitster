@@ -1,55 +1,45 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { loadGame, subscribeGame } from "./rooms";
+import { loadGameRow, loadGameVersion, subscribeGame } from "./rooms";
+import { RoomFeed, type FeedIO } from "./roomFeed";
 import type { GameState } from "./types";
 
-// Subscribe to a room and keep the latest GameState in React state.
-// `refresh` re-reads the row (e.g. when a write says the view is stale).
+export function roomFeedIO(code: string): FeedIO {
+  return {
+    load: () => loadGameRow(code),
+    loadVersion: () => loadGameVersion(code),
+    subscribe: (onChange) => subscribeGame(code, onChange),
+  };
+}
+
+// Subscribe to a room and keep the latest GameState in React state. The view
+// only moves forward and catches up on its own (see RoomFeed). `offer` shows a
+// state this device just wrote (with its version) without waiting for the
+// echo; `refresh` checks the server now.
 export function useGame(code: string | null): {
   game: GameState | null;
+  offer: (state: GameState, version: string) => void;
   refresh: () => void;
 } {
-  const [state, setState] = useState<GameState | null>(null);
-  const reload = useRef<() => void>(() => {});
+  const [view, setView] = useState<{ code: string; state: GameState } | null>(null);
+  const feed = useRef<RoomFeed | null>(null);
   useEffect(() => {
     if (!code) return;
-    let active = true;
-    let generation = 0; // bumps on every echo and every load request
-    // Load (or re-load) the row; a result overtaken by an echo or by a later
-    // load is dropped.
-    const refresh = () => {
-      const seen = ++generation;
-      loadGame(code)
-        .then((s) => {
-          if (active && s && generation === seen) setState(s);
-        })
-        .catch(() => {
-          /* offline: the next wake-up or echo will catch up */
-        });
-    };
-    refresh();
-    reload.current = refresh;
-    const unsub = subscribeGame(code, (s) => {
-      if (!active) return;
-      generation++;
-      setState(s);
-    });
-    // A phone that slept (or dropped off the network) may have missed echoes.
-    const onWake = () => {
-      if (document.visibilityState === "visible") refresh();
-    };
-    document.addEventListener("visibilitychange", onWake);
-    window.addEventListener("online", onWake);
+    const f = new RoomFeed(roomFeedIO(code), (state) => setView({ code, state }));
+    feed.current = f;
+    const stop = f.start();
     return () => {
-      active = false;
-      reload.current = () => {};
-      unsub();
-      document.removeEventListener("visibilitychange", onWake);
-      window.removeEventListener("online", onWake);
+      stop();
+      if (feed.current === f) feed.current = null;
     };
   }, [code]);
-  const refresh = useCallback(() => reload.current(), []);
-  return { game: state, refresh };
+  const offer = useCallback((state: GameState, version: string) => {
+    feed.current?.offer(state, version);
+  }, []);
+  const refresh = useCallback(() => {
+    void feed.current?.poll();
+  }, []);
+  return { game: view && view.code === code ? view.state : null, offer, refresh };
 }
 
 // Read a query param on the client without tripping Next's prerender rules.

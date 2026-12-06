@@ -209,8 +209,10 @@ export function adjustYear(input: GameState, newYear: number): GameState {
 }
 
 // Apply the (possibly year-corrected) outcome to timelines and tokens, then
-// advance to the next turn.
-export function commitAndNext(input: GameState): GameState {
+// advance to the next turn. With `token`, it only acts on that round, so a
+// repeated "Next turn" can't advance twice (which skipped a player).
+export function commitAndNext(input: GameState, token?: string): GameState {
+  if (token !== undefined && input.round?.token !== token) return input;
   const state = clone(input);
   const round = state.round;
   if (round?.reveal && !round.reveal.committed) {

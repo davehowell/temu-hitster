@@ -35,10 +35,9 @@ const IS_MOBILE =
   typeof navigator !== "undefined" &&
   /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 import { getPlayerId } from "@/lib/game/identity";
-import { generateCode, createGame, updateGame } from "@/lib/game/rooms";
-import { useHostGame } from "@/lib/game/useHostGame";
+import { generateCode, createGame, updateGameRow } from "@/lib/game/rooms";
+import { useHostRoom, type HostApplied } from "@/lib/game/useHostRoom";
 import { useRoomPresence } from "@/lib/game/presence";
-import { createWriteQueue } from "@/lib/game/writeQueue";
 import {
   adjustYear,
   commitAndNext,
@@ -50,7 +49,7 @@ import {
   submitChallenge,
 } from "@/lib/game/actions";
 import { addHostPlayer, makePlayer, playerById } from "@/lib/game/logic";
-import { SOLO_CODE, clearSolo, readSolo, soloIO, writeSolo } from "@/lib/game/localGame";
+import { SOLO_CODE, clearSolo, readSolo, writeSolo } from "@/lib/game/localGame";
 import {
   adjustRiverYear,
   isRiver,
@@ -128,7 +127,7 @@ export default function HostPage() {
   const [deckNote, setDeckNote] = useState<string | null>(null);
 
   const solo = FEATURE_SOLO && code === SOLO_CODE;
-  const { game, save, current, adopt, refresh } = useHostGame(code, solo ? soloIO : undefined);
+  const { game, apply, current, show } = useHostRoom(code, solo);
   // Who has the room open (River waits for connected players only).
   const riverLive = !!game && isRiver(game) && game.status === "playing";
   const online = useRoomPresence(riverLive ? code : null, riverLive ? game.hostId : null);
@@ -290,12 +289,17 @@ export default function HostPage() {
   // --- DJ actions (host is authoritative, holds the deck) ---
   // Apply a transition to the latest state and save it. Reports errors, and
   // rethrows them for callers that need to know (e.g. TurnPanel).
-  async function djStrict(fn: (g: GameState, deck: Map<string, Card>) => GameState) {
-    const g = current();
-    if (!g || !code) throw new Error("The game isn't loaded yet.");
+  // `fn` returns null when there's nothing to do; the result says whether
+  // the move changed anything on the latest state.
+  async function djStrict(
+    fn: (g: GameState, deck: Map<string, Card>) => GameState | null,
+  ): Promise<HostApplied> {
+    if (!code) throw new Error("The game isn't loaded yet.");
+    const deckMap = loadDeckMap(code);
     try {
-      await save(fn(g, loadDeckMap(code)));
+      const result = await apply((g) => fn(g, deckMap));
       setError(null);
+      return result;
     } catch (e) {
       setError(String(e));
       throw e;
@@ -416,23 +420,26 @@ export default function HostPage() {
     return djStrict((g, d) =>
       g.round?.token === token
         ? computeReveal(lockPlacement(g, g.hostId, index, bet), d)
-        : g,
-    );
+        : null,
+    ).then(() => undefined);
   };
 
   // Commit the turn and start the next song in the same tap.
   async function soloNext() {
-    const g = current();
-    if (!g?.round?.reveal || soloBusy.current) return;
+    const token = current()?.round?.token;
+    if (!token || !current()?.round?.reveal || soloBusy.current) return;
     soloBusy.current = true;
     try {
-      const next = commitAndNext(g);
+      let next: GameState | null;
       try {
-        await save(next);
+        const result = await apply((g) => commitAndNext(g, token));
+        if (!result.applied) return;
+        next = result.state;
       } catch (e) {
         setError(String(e));
         return;
       }
+      if (!next) return;
       if (next.status === "finished") {
         // Leave the last song playing (no stop → Spotify stays awake for a
         // rematch); just stop looping it.
@@ -445,18 +452,28 @@ export default function HostPage() {
     }
   }
 
-  async function dj(fn: (g: GameState, deck: Map<string, Card>) => GameState) {
+  async function dj(fn: (g: GameState, deck: Map<string, Card>) => GameState | null) {
     await djStrict(fn).catch(() => {});
+  }
+
+  // A host move for the round the screen was showing: a tap that lands after
+  // the round moved on (or that changes nothing) is reported, not applied.
+  async function hostMove(token: string, fn: (g: GameState) => GameState | null) {
+    const { applied } = await djStrict((g) => (g.round?.token === token ? fn(g) : null));
+    if (!applied) {
+      const err = new Error("Too late — that round has moved on.");
+      setError(err.message);
+      throw err;
+    }
   }
 
   // The host's own moves when they also play (FEATURE_HOST_PLAYS). `token`
   // is the round the panel was showing; a tap that lands after the round
   // moved on is ignored rather than applied to the new round.
-  const sameRound = (g: GameState, token: string) => g.round?.token === token;
   const hostLock = (token: string, index: number, bet: TitleArtistBet | null) =>
-    djStrict((g) => (sameRound(g, token) ? lockPlacement(g, g.hostId, index, bet) : g));
+    hostMove(token, (g) => lockPlacement(g, g.hostId, index, bet));
   const hostChallenge = (token: string, index: number) =>
-    djStrict((g) => (sameRound(g, token) ? submitChallenge(g, g.hostId, index) : g));
+    hostMove(token, (g) => submitChallenge(g, g.hostId, index));
 
   // Start from the freshest lobby, so a player who joined a moment ago isn't
   // dropped by a start based on an older snapshot.
@@ -469,15 +486,15 @@ export default function HostPage() {
       // The host is seated inside the same write (FEATURE_HOST_PLAYS).
       const seatHost = FEATURE_HOST_PLAYS && hostSeat.on;
       const river = FEATURE_RIVER && gameMode === "river";
-      const started = await updateGame(code, (g) => {
+      const row = await updateGameRow(code, (g) => {
         if (g.status !== "lobby") return null;
         const seated = seatHost ? addHostPlayer(g, hostSeat.name) : g;
         return river ? startRiver(seated, deckMap) : startGame(seated, deckMap);
       });
-      if (!started) throw new Error("This room no longer exists.");
-      adopt(started); // don't wait for the realtime echo
+      if (!row) throw new Error("This room no longer exists.");
+      show(row.state, row.version); // don't wait for the realtime echo
       // River: the first song starts right away; "Next song" plays the rest.
-      const first = started.river?.round?.token;
+      const first = row.state.river?.round?.token;
       if (first) playToken(first).catch((e) => setError(String(e)));
     } catch (e) {
       setError(String(e));
@@ -536,28 +553,26 @@ export default function HostPage() {
       }
     }
     setPlaying(false);
-    await dj((g, d) => computeReveal(g, d));
+    const token = game?.round?.token;
+    if (token) await dj((g, d) => (g.round?.token === token ? computeReveal(g, d) : null));
   }
+
+  // Year fix / next turn for the round on screen (a double tap is a no-op).
+  const fixYear = (y: number) => {
+    const token = game?.round?.token;
+    if (token) dj((g) => (g.round?.token === token ? adjustYear(g, y) : null));
+  };
+  const nextTurn = () => {
+    const token = game?.round?.token;
+    if (token) dj((g) => commitAndNext(g, token));
+  };
 
   // --- River mode (FEATURE_RIVER) ---
-  // Every river write is compare-and-swap: players answer at the same moment,
-  // so whole-row saves would drop answers. The host's writes go through one
-  // queue so they land in order (a year fix typed just before "Next song"),
-  // and a write queued behind one that failed is skipped rather than applied
-  // on top of the wrong state (e.g. "Next song" after a year fix that didn't
-  // save). The host's view follows the realtime echo like everyone else's —
-  // no optimistic copy that could hide an answer that landed meanwhile — and
-  // re-reads the row after each write in case that echo got lost.
-  const riverQueue = useRef(createWriteQueue());
-  function riverWrite(fn: (g: GameState) => GameState | null): Promise<GameState | null> {
-    const room = code;
-    return riverQueue.current(async () => (room ? updateGame(room, fn) : null)).finally(refresh);
-  }
-
+  // River writes go through apply like every host move: compare-and-swap on
+  // the latest row, one at a time, so answers landing at the same moment are
+  // kept and a year fix typed just before "Next song" lands first.
   function riverReveal(token: string) {
-    if (!code) return;
-    const deckMap = loadDeckMap(code);
-    riverWrite((g) => revealRiver(g, deckMap, token)).catch((e) => setError(String(e)));
+    dj((g, d) => revealRiver(g, d, token));
   }
 
   // Reveal on its own once everyone has answered. Keyed on the round and its
@@ -578,14 +593,9 @@ export default function HostPage() {
     try {
       // Only the call that actually advanced the round starts the next song
       // (a repeated tap is a no-op and mustn't restart it).
-      let advanced = false;
-      const next = await riverWrite((g) => {
-        const n = nextRiver(g, token);
-        advanced = n !== null;
-        return n;
-      });
+      const { state: next, applied } = await djStrict((g) => nextRiver(g, token));
       const t = next?.status === "playing" ? next.river?.round?.token : null;
-      if (advanced && t) await playToken(t);
+      if (applied && t) await playToken(t);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -594,15 +604,11 @@ export default function HostPage() {
   }
 
   async function riverHostAnswer(token: string, index: number) {
-    try {
-      const next = await riverWrite((g) => submitRiverAnswer(g, g.hostId, token, index));
-      const r = next?.river?.round;
-      if (!next || r?.token !== token || !(next.hostId in r.answers)) {
-        throw new Error("Too late — that song was already revealed.");
-      }
-    } catch (e) {
-      setError(String(e));
-      throw e;
+    const { applied } = await djStrict((g) => submitRiverAnswer(g, g.hostId, token, index));
+    if (!applied) {
+      const err = new Error("Too late — that song was already revealed.");
+      setError(err.message);
+      throw err;
     }
   }
 
@@ -658,7 +664,7 @@ export default function HostPage() {
           />
         }
         onLock={soloLock}
-        onAdjustYear={(y) => dj((g) => adjustYear(g, y))}
+        onAdjustYear={fixYear}
         onNext={soloNext}
         onClose={closeRoom}
       />
@@ -678,9 +684,7 @@ export default function HostPage() {
         onPause={pauseMystery}
         onReveal={riverReveal}
         onNext={riverNext}
-        onAdjustYear={(token, y) =>
-          riverWrite((g) => adjustRiverYear(g, token, y)).catch((e) => setError(String(e)))
-        }
+        onAdjustYear={(token, y) => dj((g) => adjustRiverYear(g, token, y))}
         onHostAnswer={riverHostAnswer}
         onClose={closeRoom}
       />
@@ -695,8 +699,8 @@ export default function HostPage() {
         onPlay={playMystery}
         onPause={pauseMystery}
         onReveal={revealMystery}
-        onAdjustYear={(y) => dj((g) => adjustYear(g, y))}
-        onNext={() => dj((g) => commitAndNext(g))}
+        onAdjustYear={fixYear}
+        onNext={nextTurn}
         onClose={closeRoom}
         onHostLock={hostLock}
         onHostChallenge={hostChallenge}

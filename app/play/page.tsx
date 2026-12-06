@@ -8,7 +8,7 @@ import { useGame, useQueryParam } from "@/lib/game/useGame";
 import { getPlayerId } from "@/lib/game/identity";
 import { playerById, turnMode } from "@/lib/game/logic";
 import { lockPlacement, submitChallenge } from "@/lib/game/actions";
-import { saveGame, updateGame } from "@/lib/game/rooms";
+import { applyToGame } from "@/lib/game/rooms";
 import { RIVER_TARGET, isRiver, riverScore, submitRiverAnswer } from "@/lib/game/river";
 import { useRoomPresence } from "@/lib/game/presence";
 import type { GameState, Player } from "@/lib/game/types";
@@ -16,7 +16,7 @@ import { WINNING_CARD_COUNT } from "@/lib/config";
 
 export default function PlayPage() {
   const code = useQueryParam("code");
-  const { game, refresh } = useGame(code);
+  const { game, offer } = useGame(code);
   const [error, setError] = useState<string | null>(null);
 
   if (!game) {
@@ -50,7 +50,7 @@ export default function PlayPage() {
     );
   }
 
-  if (isRiver(game)) return <RiverPlay game={game} me={me} onStale={refresh} />;
+  if (isRiver(game)) return <RiverPlay game={game} me={me} onRow={offer} />;
 
   if (game.status === "finished") {
     const winner = game.winnerId ? playerById(game, game.winnerId) : null;
@@ -74,25 +74,30 @@ export default function PlayPage() {
   const alreadyChallenged = !!round?.challenges.some((c) => c.playerId === myId);
   const mode = turnMode(game, myId);
 
-  async function lockIn(index: number, bet: TitleArtistBet | null) {
+  // Classic moves are compare-and-swap on the latest row, for the round this
+  // screen was showing. A phone that missed updates used to write its whole
+  // stale copy of the game back over the room — rewinding a reveal and
+  // letting a late challenge steal after the round had ended. Now a stale
+  // tap changes nothing, and the phone says so and catches up.
+  async function move(token: string, fn: (g: GameState) => GameState) {
     if (!game) return;
+    setError(null);
     try {
-      await saveGame(lockPlacement(game, myId, index, bet));
+      const { row, applied } = await applyToGame(game.code, (g) =>
+        g.round?.token === token ? fn(g) : null,
+      );
+      if (row) offer(row.state, row.version); // show it now (or catch up, if stale)
+      if (!applied) throw new Error("Too late — that round is already over.");
     } catch (e) {
       setError(String(e));
       throw e;
     }
   }
 
-  async function challenge(index: number) {
-    if (!game) return;
-    try {
-      await saveGame(submitChallenge(game, myId, index));
-    } catch (e) {
-      setError(String(e));
-      throw e;
-    }
-  }
+  const lockIn = (index: number, bet: TitleArtistBet | null) =>
+    move(round!.token, (g) => lockPlacement(g, myId, index, bet));
+  const challenge = (index: number) =>
+    move(round!.token, (g) => submitChallenge(g, myId, index));
 
   return (
     <div className="mx-auto w-full max-w-xl space-y-4 p-4">
@@ -191,11 +196,11 @@ export default function PlayPage() {
 function RiverPlay({
   game,
   me,
-  onStale,
+  onRow,
 }: {
   game: GameState;
   me: Player;
-  onStale: () => void;
+  onRow: (state: GameState, version: string) => void;
 }) {
   // An error belongs to the song it happened on, so it clears on the next one.
   const [error, setError] = useState<{ token: string; message: string } | null>(null);
@@ -206,12 +211,11 @@ function RiverPlay({
   async function answer(token: string, index: number) {
     setError(null);
     try {
-      const next = await updateGame(game.code, (g) => submitRiverAnswer(g, me.id, token, index));
-      const r = next?.river?.round;
-      if (!next || r?.token !== token || !(me.id in r.answers)) {
-        onStale(); // this phone missed an update: catch up
-        throw new Error("Too late — that song was already revealed.");
-      }
+      const { row, applied } = await applyToGame(game.code, (g) =>
+        submitRiverAnswer(g, me.id, token, index),
+      );
+      if (row) onRow(row.state, row.version); // show it now (or catch up, if stale)
+      if (!applied) throw new Error("Too late — that song was already revealed.");
     } catch (e) {
       setError({ token, message: String(e) });
       throw e;

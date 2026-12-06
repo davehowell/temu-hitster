@@ -19,7 +19,6 @@ export function useHostGame(
   save: (next: GameState) => Promise<void>;
   current: () => GameState | null;
   adopt: (state: GameState) => void;
-  refresh: () => void;
 } {
   const [view, setView] = useState<{ code: string; state: GameState } | null>(null);
   const sync = useRef<HostSync | null>(null);
@@ -29,15 +28,7 @@ export function useHostGame(
     const s = new HostSync(code, io, (state) => setView({ code, state }));
     sync.current = s;
     const stop = s.start();
-    // A host device that slept (or went offline) may have missed echoes.
-    const onWake = () => {
-      if (document.visibilityState === "visible") s.refresh();
-    };
-    document.addEventListener("visibilitychange", onWake);
-    window.addEventListener("online", onWake);
     return () => {
-      document.removeEventListener("visibilitychange", onWake);
-      window.removeEventListener("online", onWake);
       stop();
       if (sync.current === s) sync.current = null;
       // Forget the old board, so re-opening the same code (e.g. a new solo
@@ -54,14 +45,11 @@ export function useHostGame(
 
   const current = useCallback(() => sync.current?.current() ?? null, []);
   const adopt = useCallback((state: GameState) => sync.current?.adopt(state), []);
-  // Re-read the row (dropped if an echo or a later re-read gets there first).
-  const refresh = useCallback(() => sync.current?.refresh(), []);
 
   return {
     game: view && view.code === code ? view.state : null,
     save,
     current,
     adopt,
-    refresh,
   };
 }

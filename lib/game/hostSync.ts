@@ -11,9 +11,6 @@
 // - A failed write is dropped; if nothing newer was made since, the local view
 //   falls back to the last state the server confirmed.
 // - The initial load only applies if nothing (echo or save) got there first.
-// - refresh() (a device waking up, coming back online) re-reads the row in
-//   case echoes were missed; it applies only if nothing happened meanwhile
-//   and no write of ours is pending.
 import type { GameState } from "./types";
 
 export interface GameIO {
@@ -37,7 +34,6 @@ export class HostSync {
   private pending: { key: string; state: GameState }[] = [];
   private chain: Promise<unknown> = Promise.resolve();
   private active = false;
-  private epoch = 0; // bumps on every echo, save, adopt and refresh request
 
   constructor(
     readonly code: string,
@@ -69,27 +65,10 @@ export class HostSync {
     return this.latest;
   }
 
-  refresh(): void {
-    if (!this.active || this.pending.length) return;
-    const seen = ++this.epoch; // a later refresh supersedes this one too
-    this.io
-      .load(this.code)
-      .then((s) => {
-        if (s && this.active && this.epoch === seen && this.pending.length === 0) {
-          this.confirmed = s;
-          this.set(s);
-        }
-      })
-      .catch(() => {
-        /* still offline: the next wake-up or echo will catch up */
-      });
-  }
-
   // Take a state that's already on the server (written by someone else's
   // code path, e.g. a compare-and-swap update) without writing it again.
   adopt(state: GameState): void {
     if (state.code !== this.code) return;
-    this.epoch++;
     this.pending = [];
     this.confirmed = state;
     this.set(state);
@@ -97,7 +76,6 @@ export class HostSync {
 
   save(next: GameState): Promise<void> {
     const entry = { key: canonical(next), state: next };
-    this.epoch++;
     this.pending.push(entry);
     this.set(next);
     const write = this.chain.then(() => this.io.save(next));
@@ -120,7 +98,6 @@ export class HostSync {
 
   private onEcho(s: GameState): void {
     if (!this.active) return;
-    this.epoch++;
     const key = canonical(s);
     const idx = this.pending.findIndex((p) => p.key === key);
     if (idx !== -1 && idx < this.pending.length - 1) {

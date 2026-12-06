@@ -9,13 +9,8 @@ function fakeIO(initial: GameState | null) {
   let listener: ((s: GameState) => void) | null = null;
   const writes: { state: GameState; resolve: () => void; reject: (e: Error) => void }[] = [];
   let loadResolve: (s: GameState | null) => void = () => {};
-  const loads: ((s: GameState | null) => void)[] = []; // every read, in order
   const io: GameIO = {
-    load: () =>
-      new Promise((r) => {
-        loadResolve = r;
-        loads.push(r);
-      }),
+    load: () => new Promise((r) => (loadResolve = r)),
     save: (state) =>
       new Promise<void>((resolve, reject) => writes.push({ state, resolve, reject })),
     subscribe: (_code, cb) => {
@@ -26,8 +21,7 @@ function fakeIO(initial: GameState | null) {
   return {
     io,
     writes,
-    loads,
-    finishLoad: (s: GameState | null = initial) => loadResolve(s),
+    finishLoad: () => loadResolve(initial),
     echo: (s: GameState) => listener?.(structuredClone(s)),
   };
 }
@@ -159,57 +153,5 @@ describe("HostSync.adopt", () => {
     expect(sync.current()?.turnPointer).toBe(1);
     await flush();
     expect(f.writes).toHaveLength(1); // only the save; adopt wrote nothing
-  });
-});
-
-describe("HostSync.refresh", () => {
-  it("re-reads the row and applies it when nothing happened meanwhile", async () => {
-    const { base, f, sync } = setup();
-    f.finishLoad();
-    await flush();
-    const missed = withTurn(base, 5); // an echo the sleeping device never got
-    sync.refresh();
-    f.finishLoad(missed);
-    await flush();
-    expect(sync.current()).toEqual(missed);
-  });
-
-  it("drops a re-read overtaken by an echo", async () => {
-    const { base, f, sync } = setup();
-    f.finishLoad();
-    await flush();
-    sync.refresh();
-    const newer = withTurn(base, 7);
-    f.echo(newer);
-    f.finishLoad(withTurn(base, 6)); // read before the echo's write
-    await flush();
-    expect(sync.current()).toEqual(newer);
-  });
-
-  it("does nothing while one of our writes is pending", async () => {
-    const { base, f, sync } = setup();
-    f.finishLoad();
-    await flush();
-    const mine = withTurn(base, 2);
-    sync.save(mine).catch(() => {});
-    sync.refresh();
-    f.finishLoad(withTurn(base, 9));
-    await flush();
-    expect(sync.current()).toEqual(mine);
-  });
-
-  it("applies only the latest of overlapping re-reads", async () => {
-    const { base, f, sync } = setup();
-    f.finishLoad();
-    await flush();
-    sync.refresh(); // e.g. visibilitychange...
-    sync.refresh(); // ...and online, at the same time
-    const [, first, second] = f.loads; // [initial load, refresh 1, refresh 2]
-    const newer = withTurn(base, 4);
-    second(newer);
-    await flush();
-    first(withTurn(base, 3)); // the older read comes back last
-    await flush();
-    expect(sync.current()).toEqual(newer);
   });
 });
