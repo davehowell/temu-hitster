@@ -105,15 +105,30 @@ describe("RoomFeed", () => {
     expect(seen.map((s) => s.turnPointer)).toEqual([1, 4]);
   });
 
-  it("runs one poll at a time", async () => {
+  it("runs one poll at a time, and one more if asked meanwhile", async () => {
     const { feed, server } = setup();
     await flush();
     server.hold();
     const first = feed.poll();
-    await feed.poll(); // skipped: one is already running
+    await feed.poll(); // queued: one is already running
+    await feed.poll(); // still just one queued
     server.release(at(1));
     await first;
-    expect(server.calls.version).toBe(2); // the initial check and the held one
+    await flush();
+    expect(server.calls.version).toBe(3); // initial, the held one, one re-check
+  });
+
+  it("a stuck request times out instead of blocking later polls", async () => {
+    const server = fakeServer({ state: turn(1), version: at(1) });
+    const seen: GameState[] = [];
+    const feed = new RoomFeed(server.io, (s) => seen.push(s), 0, 20);
+    feed.start();
+    await flush();
+    server.hold(); // this request never answers
+    await feed.poll(); // gives up after 20 ms
+    server.set(turn(2), at(2));
+    await feed.poll();
+    expect(seen.map((s) => s.turnPointer)).toEqual([1, 2]);
   });
 
   it("stops applying after stop()", async () => {

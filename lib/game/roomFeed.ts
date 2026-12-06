@@ -48,12 +48,16 @@ export class RoomFeed {
   private last = Number.NEGATIVE_INFINITY;
   private active = false;
   private polling = false;
+  private again = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly io: FeedIO,
     private readonly onState: (state: GameState) => void,
     private readonly pollMs = 4000,
+    // A request stuck across sleep or a dead network gives up after this, so
+    // it can't block later checks.
+    private readonly timeoutMs = 8000,
   ) {}
 
   start(): () => void {
@@ -92,21 +96,39 @@ export class RoomFeed {
     this.onState(state);
   }
 
-  // Check now (one check at a time; a check already running covers this one).
+  // Check now. One check at a time: asking while one runs queues one more
+  // (it may have started before the change being asked about).
   async poll(): Promise<void> {
-    if (!this.active || this.polling) return;
+    if (!this.active) return;
+    if (this.polling) {
+      this.again = true;
+      return;
+    }
     this.polling = true;
     try {
-      const version = await this.io.loadVersion();
+      const version = await this.timed(this.io.loadVersion());
       if (version && parseVersion(version) > this.last) {
-        const row = await this.io.load();
+        const row = await this.timed(this.io.load());
         if (row) this.offer(row.state, row.version);
       }
     } catch {
-      /* offline or paused: the next poll or wake-up tries again */
+      /* offline, paused or timed out: the next poll or wake-up tries again */
     } finally {
       this.polling = false;
+      if (this.again && this.active) {
+        this.again = false;
+        void this.poll();
+      }
     }
+  }
+
+  private timed<T>(p: Promise<T>): Promise<T> {
+    if (!this.timeoutMs) return p;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("timed out")), this.timeoutMs);
+    });
+    return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
   }
 
   private schedule(): void {

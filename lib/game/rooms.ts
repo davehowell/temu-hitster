@@ -176,7 +176,8 @@ export async function applyWith<V>(
     attempts,
     pause,
   );
-  return { row, applied };
+  // A conflict, then the room vanished on the retry: nothing was applied.
+  return { row, applied: row !== null && applied };
 }
 
 export function applyToGame(

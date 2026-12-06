@@ -27,11 +27,14 @@ export function useHostRoom(
   game: GameState | null;
   apply: (fn: (g: GameState) => GameState | null) => Promise<HostApplied>;
   current: () => GameState | null;
-  show: (state: GameState, version?: string) => void;
 } {
   const local = useHostGame(solo ? code : null, soloIO);
   const room = useGame(solo ? null : code);
   const queue = useRef(createWriteQueue());
+  // A failed write in one room mustn't skip writes in the next.
+  useEffect(() => {
+    queue.current = createWriteQueue();
+  }, [code]);
   const game = solo ? local.game : room.game;
   const latest = useRef<GameState | null>(null);
   useEffect(() => {
@@ -63,14 +66,5 @@ export function useHostRoom(
     [solo, local],
   );
 
-  // Show a state already written elsewhere (e.g. the start, via updateGame).
-  const show = useCallback(
-    (state: GameState, version?: string) => {
-      if (solo) local.adopt(state);
-      else if (version) room.offer(state, version);
-    },
-    [solo, local, room],
-  );
-
-  return { game, apply, current, show };
+  return { game, apply, current };
 }

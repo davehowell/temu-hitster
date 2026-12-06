@@ -41,7 +41,7 @@ const IS_MOBILE =
   typeof navigator !== "undefined" &&
   /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 import { getPlayerId } from "@/lib/game/identity";
-import { generateCode, createGame, updateGameRow } from "@/lib/game/rooms";
+import { generateCode, createGame } from "@/lib/game/rooms";
 import { useHostRoom, type HostApplied } from "@/lib/game/useHostRoom";
 import { useRoomPresence } from "@/lib/game/presence";
 import { endGame, removePlayer, skipTurn } from "@/lib/game/roster";
@@ -140,7 +140,7 @@ export default function HostPage() {
   const [deckNote, setDeckNote] = useState<string | null>(null);
 
   const solo = FEATURE_SOLO && code === SOLO_CODE;
-  const { game, apply, current, show } = useHostRoom(code, solo);
+  const { game, apply, current } = useHostRoom(code, solo);
   // Who has the room open: River waits for connected players only, and room
   // controls show who's online (FEATURE_ROOM_CONTROLS).
   const presenceOn =
@@ -489,9 +489,15 @@ export default function HostPage() {
 
   // A host move for the round the screen was showing: a tap that lands after
   // the round moved on (or that changes nothing) is reported, not applied.
-  async function hostMove(token: string, fn: (g: GameState) => GameState | null) {
-    const { applied } = await djStrict((g) => (g.round?.token === token ? fn(g) : null));
-    if (!applied) {
+  // `done` recognises the move already being there (a retry after a lost
+  // reply), which isn't "too late".
+  async function hostMove(
+    token: string,
+    fn: (g: GameState) => GameState | null,
+    done: (g: GameState) => boolean,
+  ) {
+    const { state, applied } = await djStrict((g) => (g.round?.token === token ? fn(g) : null));
+    if (!applied && !(state && done(state))) {
       const err = new Error("Too late — that round has moved on.");
       setError(err.message);
       throw err;
@@ -502,9 +508,17 @@ export default function HostPage() {
   // is the round the panel was showing; a tap that lands after the round
   // moved on is ignored rather than applied to the new round.
   const hostLock = (token: string, index: number, bet: TitleArtistBet | null) =>
-    hostMove(token, (g) => lockPlacement(g, g.hostId, index, bet));
+    hostMove(
+      token,
+      (g) => lockPlacement(g, g.hostId, index, bet),
+      (g) => g.round?.token === token && g.round.activePlayerId === g.hostId && g.round.phase !== "listening",
+    );
   const hostChallenge = (token: string, index: number) =>
-    hostMove(token, (g) => submitChallenge(g, g.hostId, index));
+    hostMove(
+      token,
+      (g) => submitChallenge(g, g.hostId, index),
+      (g) => g.round?.token === token && g.round.challenges.some((c) => c.playerId === g.hostId),
+    );
 
   // Start from the freshest lobby, so a player who joined a moment ago isn't
   // dropped by a start based on an older snapshot.
@@ -517,15 +531,15 @@ export default function HostPage() {
       // The host is seated inside the same write (FEATURE_HOST_PLAYS).
       const seatHost = FEATURE_HOST_PLAYS && hostSeat.on;
       const river = FEATURE_RIVER && gameMode === "river";
-      const row = await updateGameRow(code, (g) => {
+      const { state: started, applied } = await apply((g) => {
         if (g.status !== "lobby") return null;
         const seated = withTarget(seatHost ? addHostPlayer(g, hostSeat.name) : g);
         return river ? startRiver(seated, deckMap) : startGame(seated, deckMap);
       });
-      if (!row) throw new Error("This room no longer exists.");
-      show(row.state, row.version); // don't wait for the realtime echo
-      // River: the first song starts right away; "Next song" plays the rest.
-      const first = row.state.river?.round?.token;
+      if (!started) throw new Error("This room no longer exists.");
+      // River: the first song starts right away ("Next song" plays the rest)
+      // — only from the tap that actually started the game.
+      const first = applied ? started.river?.round?.token : undefined;
       if (first) playToken(first).catch((e) => setError(String(e)));
     } catch (e) {
       setError(String(e));
@@ -651,8 +665,9 @@ export default function HostPage() {
   }
 
   async function riverHostAnswer(token: string, index: number) {
-    const { applied } = await djStrict((g) => submitRiverAnswer(g, g.hostId, token, index));
-    if (!applied) {
+    const { state, applied } = await djStrict((g) => submitRiverAnswer(g, g.hostId, token, index));
+    const already = state?.river?.round?.token === token && state.hostId in state.river.round.answers;
+    if (!applied && !already) {
       const err = new Error("Too late — that song was already revealed.");
       setError(err.message);
       throw err;

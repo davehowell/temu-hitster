@@ -8,11 +8,14 @@ create table if not exists public.games (
   updated_at  timestamptz not null default now()
 );
 
--- Keep updated_at fresh on every write.
+-- Keep updated_at fresh on every write. It's also the row's version (clients
+-- order states by it and compare-and-swap on it), so it must strictly
+-- increase even if two writes land in the same microsecond or the clock steps
+-- back. Safe to re-run on an existing project.
 create or replace function public.touch_updated_at()
 returns trigger language plpgsql as $$
 begin
-  new.updated_at = now();
+  new.updated_at = greatest(clock_timestamp(), old.updated_at + interval '1 microsecond');
   return new;
 end;
 $$;

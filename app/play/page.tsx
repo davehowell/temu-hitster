@@ -134,7 +134,13 @@ export default function PlayPage() {
   // stale copy of the game back over the room — rewinding a reveal and
   // letting a late challenge steal after the round had ended. Now a stale
   // tap changes nothing, and the phone says so and catches up.
-  async function move(token: string, fn: (g: GameState) => GameState) {
+  // `done` recognises the move already being there (a retry after a lost
+  // reply), which isn't "too late".
+  async function move(
+    token: string,
+    fn: (g: GameState) => GameState,
+    done: (g: GameState) => boolean,
+  ) {
     if (!game) return;
     setError(null);
     try {
@@ -142,7 +148,9 @@ export default function PlayPage() {
         g.round?.token === token ? fn(g) : null,
       );
       if (row) offer(row.state, row.version); // show it now (or catch up, if stale)
-      if (!applied) throw new Error("Too late — that round is already over.");
+      if (!applied && !(row && done(row.state))) {
+        throw new Error("Too late — that round is already over.");
+      }
     } catch (e) {
       setError(String(e));
       throw e;
@@ -150,9 +158,17 @@ export default function PlayPage() {
   }
 
   const lockIn = (index: number, bet: TitleArtistBet | null) =>
-    move(round!.token, (g) => lockPlacement(g, myId, index, bet));
+    move(
+      round!.token,
+      (g) => lockPlacement(g, myId, index, bet),
+      (g) => g.round?.token === round!.token && g.round.activePlayerId === myId && g.round.phase !== "listening",
+    );
   const challenge = (index: number) =>
-    move(round!.token, (g) => submitChallenge(g, myId, index));
+    move(
+      round!.token,
+      (g) => submitChallenge(g, myId, index),
+      (g) => g.round?.token === round!.token && g.round.challenges.some((c) => c.playerId === myId),
+    );
 
   return (
     <div className="mx-auto w-full max-w-xl space-y-4 p-4">
@@ -273,7 +289,9 @@ function RiverPlay({
         submitRiverAnswer(g, me.id, token, index),
       );
       if (row) onRow(row.state, row.version); // show it now (or catch up, if stale)
-      if (!applied) throw new Error("Too late — that song was already revealed.");
+      const r = row?.state.river?.round;
+      const already = r?.token === token && me.id in r.answers; // a retry that had landed
+      if (!applied && !already) throw new Error("Too late — that song was already revealed.");
     } catch (e) {
       setError({ token, message: String(e) });
       throw e;

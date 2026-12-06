@@ -22,22 +22,24 @@ export function useGame(code: string | null): {
   refresh: () => void;
 } {
   const [view, setView] = useState<{ code: string; state: GameState } | null>(null);
-  const feed = useRef<RoomFeed | null>(null);
+  const feed = useRef<{ code: string; feed: RoomFeed } | null>(null);
   useEffect(() => {
     if (!code) return;
     const f = new RoomFeed(roomFeedIO(code), (state) => setView({ code, state }));
-    feed.current = f;
+    const entry = { code, feed: f };
+    feed.current = entry;
     const stop = f.start();
     return () => {
       stop();
-      if (feed.current === f) feed.current = null;
+      if (feed.current === entry) feed.current = null;
     };
   }, [code]);
+  // Only for this room: a write to a room we've since left must not land here.
   const offer = useCallback((state: GameState, version: string) => {
-    feed.current?.offer(state, version);
+    if (feed.current && state.code === feed.current.code) feed.current.feed.offer(state, version);
   }, []);
   const refresh = useCallback(() => {
-    void feed.current?.poll();
+    void feed.current?.feed.poll();
   }, []);
   return { game: view && view.code === code ? view.state : null, offer, refresh };
 }
