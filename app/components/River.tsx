@@ -13,7 +13,6 @@ import {
   answeredCount,
   riverLeaders,
   riverResults,
-  riverRoundPoints,
   riverShownScore,
   waitingOn,
 } from "@/lib/game/river";
@@ -135,7 +134,7 @@ export function RiverAnswer({
         <RiverTimeline
           cards={river.timeline}
           pendingIndex={mine}
-          pendingYear={round.years?.[myId] ?? sent?.year ?? null}
+          pendingYear={myId in round.answers ? (round.years?.[myId] ?? null) : (sent?.year ?? null)}
         />
       </Panel>
     );
@@ -164,7 +163,11 @@ export function RiverAnswer({
       </div>
       <RiverTimeline cards={river.timeline} placing selectedIndex={gap} onSelectGap={guess.pick} />
       {/* The year sits with the button, so a long river never scrolls it away. */}
-      <div className="sticky bottom-2 space-y-2 rounded-xl bg-background/90 pt-2 backdrop-blur">
+      <div
+        className={`sticky bottom-2 ${
+          exactYearOn(game) ? "space-y-2 rounded-xl bg-background/90 pt-2 backdrop-blur" : "space-y-1"
+        }`}
+      >
         {exactYearOn(game) && gap !== null && (
           <YearPicker
             timeline={river.timeline}
@@ -194,7 +197,6 @@ export function RiverReveal({ game, myId }: { game: GameState; myId?: string }) 
   const reveal = round?.reveal;
   if (!river || !round || !reveal) return null;
   const results = riverResults(game);
-  const points = riverRoundPoints(game);
   const mine = myId && myId in results ? myId : null;
   return (
     <Panel className="space-y-3">
@@ -205,7 +207,7 @@ export function RiverReveal({ game, myId }: { game: GameState; myId?: string }) 
         <div className="space-y-1 text-center">
           <div className={results[mine] ? "font-bold text-accent" : "text-red-400"}>
             {results[mine]
-              ? `You got it! +${points[mine] ?? 1}`
+              ? "You got it! +1"
               : mine in round.answers
                 ? "Not quite."
                 : "No answer this time."}
@@ -243,9 +245,13 @@ export function RiverScores({
   const results = riverResults(game);
   const shown = (id: string) => riverShownScore(game, id);
   const order = [...game.players].sort((a, b) => shown(b.id) - shown(a.id));
-  // After the reveal, everyone's year (exact year mode); "—" = none given.
-  const year = (id: string) =>
-    exactYearOn(game) && round && id in round.answers ? ` ${round.years?.[id] ?? "—"}` : "";
+  // After the reveal, everyone's year (exact year mode); in a scored game
+  // "—" marks an answer that came without one.
+  const year = (id: string) => {
+    const y = round && id in round.answers ? round.years?.[id] : undefined;
+    if (y !== undefined) return ` ${y}`;
+    return exactYearScored(game) && round && id in round.answers ? " —" : "";
+  };
   return (
     <Panel className="space-y-2">
       <div className="text-xs text-white/50">

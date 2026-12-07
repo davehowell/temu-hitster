@@ -73,7 +73,7 @@ export function SoloBoard({
         <span className="font-bold text-accent">Solo</span>
         <span className="text-white/50">
           {me.timeline.length}/{gameTarget(game)} cards · {me.tokens}🪙
-          {scored && ` · ${yearPoints(me)} yr`}
+          {scored && ` · ${yearPoints(me)} yr pts`}
         </span>
         <button onClick={onClose} className="text-xs text-white/40 underline">
           quit

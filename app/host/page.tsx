@@ -1175,7 +1175,13 @@ function DjBoard({
           <h1 className="text-3xl font-black">
             {winner ? `${winner.name} wins!` : "Game over — no winner"}
           </h1>
-          {winner && <p className="text-white/60">First to {gameTarget(game)} cards.</p>}
+          {winner && (
+            <p className="text-white/60">
+              {winner.timeline.length >= gameTarget(game)
+                ? `First to ${gameTarget(game)} cards.`
+                : "Most cards when the game ended."}
+            </p>
+          )}
           <Button onClick={onClose}>New game</Button>
         </div>
       </Centered>
@@ -1311,7 +1317,7 @@ function DjBoard({
               <span className="font-semibold">{p.name}</span>
               <span className="text-white/40">
                 {p.timeline.length}/{gameTarget(game)} · {p.tokens}🪙
-                {exactYearScored(game) && ` · ${yearPoints(p)} yr`}
+                {exactYearScored(game) && ` · ${yearPoints(p)} yr pts`}
               </span>
               {controls && (
                 <span className="ml-auto flex items-center gap-2">
@@ -1376,7 +1382,7 @@ function ExactYearPicker({
           ? "Everyone also names the exact year. The right spot is 1 point, plus 3 for the exact year or 1 for one year off, so a song is worth up to 4."
           : mode === "solo"
             ? "You also name the exact year: +3 year points for the exact year, +1 for one year off."
-            : "The player placing also names the exact year: +3 year points for the exact year, +1 for one year off. Cards still win; year points break ties."
+            : "The player placing also names the exact year: +3 year points for the exact year, +1 for one year off. Cards still win; year points only decide a tie when the songs run out or the host ends the game."
         : null;
   return (
     <div className="space-y-1">

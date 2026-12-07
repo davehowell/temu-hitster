@@ -7,11 +7,16 @@ const tl = [card("x", 1980), card("y", 1990)];
 describe("year picker range", () => {
   it("spans the gap, or a sensible open end", () => {
     expect(yearRange(tl, 1)).toEqual({ min: 1980, max: 1990 });
-    expect(yearRange(tl, 0)).toEqual({ min: 1950, max: 1980 });
-    expect(yearRange([card("o", 1945)], 0)).toEqual({ min: 1915, max: 1945 });
+    expect(yearRange(tl, 0)).toEqual({ min: 1900, max: 1980 });
+    expect(yearRange([card("o", 1885)], 0)).toEqual({ min: 1885, max: 1885 }); // never past the gap
     expect(yearRange(tl, 2).min).toBe(1990);
     expect(yearRange(tl, 2).max).toBeGreaterThanOrEqual(new Date().getFullYear());
+  });
+
+  it("starts mid-gap, or a few years past an open end's neighbour", () => {
     expect(defaultYear(tl, 1)).toBe(1985);
+    expect(defaultYear(tl, 0)).toBe(1975);
+    expect(defaultYear(tl, 2)).toBe(1995);
   });
 
   it("a gap between two same-year cards has exactly one year", () => {

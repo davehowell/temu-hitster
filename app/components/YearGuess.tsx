@@ -2,31 +2,48 @@
 // Exact year (FEATURE_EXACT_YEAR): pick the year within the chosen gap, and
 // show how close a guess was at the reveal. Shared by classic, solo and River.
 import { useState } from "react";
-import { yearBonus, yearBounds } from "@/lib/game/exactYear";
+import { EXACT_BONUS, yearBonus, yearBounds } from "@/lib/game/exactYear";
 import type { Card, GameState } from "@/lib/game/types";
 
-// The picker's range for a gap: its neighbours, or a sensible open end.
+// The picker's range for a gap: its neighbours; an open end reaches 1900 or
+// this year.
 export function yearRange(timeline: Card[], gap: number): { min: number; max: number } {
   const thisYear = new Date().getFullYear();
   const { lo, hi } = yearBounds(timeline, gap);
-  const min = lo ?? Math.max(1900, Math.min(1950, (hi ?? thisYear) - 30));
+  const min = lo ?? Math.min(1900, hi ?? thisYear);
   const max = hi ?? Math.max(thisYear, lo ?? thisYear);
   return { min, max: Math.max(min, max) };
 }
 
-// Where the picker starts for a gap: the middle of its range.
+// Where the picker starts for a gap: the middle of a closed gap, or a few
+// years past the neighbour of an open-ended one.
 export function defaultYear(timeline: Card[], gap: number): number {
   const { min, max } = yearRange(timeline, gap);
+  const { lo, hi } = yearBounds(timeline, gap);
+  if (lo === null && hi !== null) return Math.max(min, hi - 5);
+  if (hi === null && lo !== null) return Math.min(max, lo + 5);
   return Math.round((min + max) / 2);
 }
 
+// Optional mode: remember (for this tab) whether the player likes to guess,
+// so they don't reopen the picker every song.
+const OPEN_KEY = "hitster.exactYear.open";
+function rememberedOpen(): boolean {
+  try {
+    return sessionStorage.getItem(OPEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 // Holds the year for the chosen gap. `pick(gap)` moves to a gap and resets
-// the year to that gap's middle, so a year from another gap never lingers.
-// Optional mode starts with no year until the player opens the picker.
+// the year to that gap's start, so a year from another gap never lingers
+// (tapping the chosen gap again keeps it). Optional mode starts with no
+// year until the player opens the picker.
 export function useYearGuess(game: GameState, timeline: Card[]) {
   const required = game.exactYear === "scored";
   const [gap, setGap] = useState<number | null>(null);
-  const [open, setOpen] = useState(required);
+  const [open, setOpenState] = useState(() => required || rememberedOpen());
   const [year, setYear] = useState<number | null>(null);
   return {
     gap,
@@ -34,10 +51,18 @@ export function useYearGuess(game: GameState, timeline: Card[]) {
     open,
     required,
     pick(i: number) {
+      if (i === gap) return;
       setGap(i);
       setYear(defaultYear(timeline, i));
     },
-    setOpen,
+    setOpen(o: boolean) {
+      setOpenState(o);
+      try {
+        sessionStorage.setItem(OPEN_KEY, o ? "1" : "0");
+      } catch {
+        /* storage blocked: just not remembered */
+      }
+    },
     setYear,
   };
 }
@@ -76,13 +101,18 @@ export function YearPicker({
         ? `${lo}–${hi}`
         : hi !== null
           ? `${hi} or earlier`
-          : `${lo} or later`;
+          : lo !== null
+            ? `${lo} or later`
+            : `${min}–${max}`;
   const nudge = "h-10 w-10 shrink-0 rounded-full bg-white/10 text-xl font-bold disabled:opacity-30";
   return (
     <div className="space-y-1 rounded-lg bg-white/5 p-3">
       <div className="flex items-baseline justify-between text-sm">
         <span className="font-semibold">
-          Exact year{required ? "" : " (just for fun)"}
+          Exact year{" "}
+          <span className="font-normal text-white/50">
+            {required ? "· +3, or +1 if one year off" : "(just for fun)"}
+          </span>
         </span>
         <span className="text-xs text-white/50">{hint}</span>
       </div>
@@ -139,11 +169,11 @@ export function yearResultText(
   const bonus = yearBonus(guess, actual);
   const said = `${who} said ${guess}`;
   if (!bonus) return `${said}.`;
-  const exact = bonus === 3;
+  const exact = bonus === EXACT_BONUS;
   if (!scored) return exact ? `${said} — spot on!` : `${said} — one year off.`;
   // (An exact year always fits a right gap, so only "one off" can miss it.)
   if (!correct) return `${said} — one year off, but the wrong spot, so no bonus.`;
-  return exact ? `${said} — spot on! +3` : `${said} — one year off, +1`;
+  return exact ? `${said} — spot on! +${bonus}` : `${said} — one year off, +${bonus}`;
 }
 
 export function YearResult(props: {
@@ -155,6 +185,6 @@ export function YearResult(props: {
 }) {
   const text = yearResultText(props.guess, props.actual, props);
   if (!text) return null;
-  const hit = yearBonus(props.guess, props.actual) > 0;
+  const hit = yearBonus(props.guess, props.actual) > 0 && (!props.scored || props.correct);
   return <div className={`text-sm ${hit ? "text-accent" : "text-white/60"}`}>{text}</div>;
 }

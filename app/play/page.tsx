@@ -173,7 +173,7 @@ export default function PlayPage() {
     );
 
   // Exact-year points, shown beside cards when they count (scored mode).
-  const yr = (p: Player) => (exactYearScored(game) ? ` · ${yearPoints(p)} yr` : "");
+  const yr = (p: Player) => (exactYearScored(game) ? ` · ${yearPoints(p)} yr pts` : "");
 
   return (
     <div className="mx-auto w-full max-w-xl space-y-4 p-4">
