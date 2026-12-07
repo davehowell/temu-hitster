@@ -34,6 +34,9 @@ export const FEATURE_GAME_LENGTH = process.env.NEXT_PUBLIC_FEATURE_GAME_LENGTH =
 // Room controls: players can leave; the host can remove or skip a player and
 // end the game for everyone; who's online is shown.
 export const FEATURE_ROOM_CONTROLS = process.env.NEXT_PUBLIC_FEATURE_ROOM_CONTROLS === "1";
+// Exact year: after picking a gap, players can (or must) also name the year;
+// when required, an exact year scores +3 and one year off +1.
+export const FEATURE_EXACT_YEAR = process.env.NEXT_PUBLIC_FEATURE_EXACT_YEAR === "1";
 
 // Extra scopes the playlist deck needs (only requested when it's on).
 export const PLAYLIST_SCOPES = ["playlist-read-private", "playlist-read-collaborative"];

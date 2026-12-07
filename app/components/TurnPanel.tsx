@@ -7,12 +7,22 @@
 // Render with key={round.token} so the local selection resets every round.
 import { useState } from "react";
 import { Button, Panel, PlacementPreview, Timeline } from "@/app/components/ui";
+import { YearPicker, useYearGuess } from "@/app/components/YearGuess";
 import { playerById, turnMode } from "@/lib/game/logic";
-import type { GameState } from "@/lib/game/types";
+import { exactYearOn } from "@/lib/game/exactYear";
+import type { GameState, Round } from "@/lib/game/types";
 
 export interface TitleArtistBet {
   title: string;
   artist: string;
+}
+
+// What locking in reports: the gap, an optional title/artist bet, and the
+// exact year (null = none given).
+export interface Placement {
+  index: number;
+  bet: TitleArtistBet | null;
+  year: number | null;
 }
 
 export function TurnPanel({
@@ -23,10 +33,9 @@ export function TurnPanel({
 }: {
   game: GameState;
   myId: string;
-  onLock: (index: number, bet: TitleArtistBet | null) => Promise<void>;
+  onLock: (placement: Placement) => Promise<void>;
   onChallenge: (index: number) => Promise<void>;
 }) {
-  const [selectedGap, setSelectedGap] = useState<number | null>(null);
   const [betting, setBetting] = useState(false);
   const [guessTitle, setGuessTitle] = useState("");
   const [guessArtist, setGuessArtist] = useState("");
@@ -36,6 +45,8 @@ export function TurnPanel({
 
   const mode = turnMode(game, myId);
   const me = playerById(game, myId);
+  const guess = useYearGuess(game, me?.timeline ?? []); // the gap, and an exact year
+  const selectedGap = guess.gap;
   const round = game.round;
   if (!mode || !me || !round) return null;
   const active = playerById(game, round.activePlayerId);
@@ -45,7 +56,7 @@ export function TurnPanel({
     const bet = betting ? { title: guessTitle, artist: guessArtist } : null;
     setBusy(true);
     try {
-      await onLock(selectedGap, bet);
+      await onLock({ index: selectedGap, bet, year: guess.year });
     } catch {
       /* the parent reports the error */
     } finally {
@@ -80,8 +91,19 @@ export function TurnPanel({
           cards={me.timeline}
           placing
           selectedIndex={selectedGap}
-          onSelectGap={setSelectedGap}
+          onSelectGap={guess.pick}
         />
+        {exactYearOn(game) && selectedGap !== null && (
+          <YearPicker
+            timeline={me.timeline}
+            gap={selectedGap}
+            year={guess.year}
+            onYear={guess.setYear}
+            open={guess.open}
+            onOpen={guess.setOpen}
+            required={guess.required}
+          />
+        )}
         <div className="space-y-2 rounded-lg bg-white/5 p-3">
           <label className="flex items-center gap-2 text-sm">
             <input
@@ -129,7 +151,7 @@ export function TurnPanel({
       {round.proposedIndex !== null && active && (
         <div className="space-y-1">
           <div className="text-center text-xs text-white/50">
-            {active.name} placed it here:
+            {active.name} placed it here{guessedYear(round)}:
           </div>
           <PlacementPreview cards={active.timeline} index={round.proposedIndex} />
         </div>
@@ -169,4 +191,9 @@ export function TurnPanel({
       )}
     </Panel>
   );
+}
+
+// ", saying 1984" when the active player named a year (exact year mode).
+export function guessedYear(round: Round): string {
+  return typeof round.guessYear === "number" ? `, saying ${round.guessYear}` : "";
 }

@@ -7,9 +7,9 @@
 // their round is discarded and a new card dealt, so a round's card token stays
 // its identity (stale taps from the old round can't land on the new one).
 import type { GameState } from "./types";
-import { beginRound } from "./actions";
-import { gameTarget, hasWon, insertSorted, nextTurnPointer, playerById } from "./logic";
-import { riverLeaders, riverResults } from "./river";
+import { beginRound, classicLeader, commitReveal } from "./actions";
+import { nextTurnPointer, playerById } from "./logic";
+import { bankRiverRound, riverLeaders } from "./river";
 
 function finishWithLeader(state: GameState): GameState {
   state.status = "finished";
@@ -17,42 +17,25 @@ function finishWithLeader(state: GameState): GameState {
     state.river.round = null;
     state.winnerId = riverLeaders(state)[0]?.id ?? null;
   } else {
-    const leader = [...state.players].sort((a, b) => b.timeline.length - a.timeline.length)[0];
-    state.winnerId = leader?.id ?? null;
+    state.winnerId = classicLeader(state.players)?.id ?? null;
     state.round = null;
   }
   return state;
 }
 
-// Classic: give a revealed-but-not-yet-committed card to whoever won it.
-// True if that ends the game.
+// Classic: bank a revealed-but-not-yet-committed round (the card to whoever
+// won it, plus any token or year points). True if that ends the game.
 function bankClassicReveal(state: GameState): boolean {
-  const reveal = state.round?.reveal;
-  if (!reveal || reveal.committed) return false;
-  reveal.committed = true;
-  const keeper = reveal.keptBy ? playerById(state, reveal.keptBy) : undefined;
-  if (!keeper) return false;
-  keeper.timeline = insertSorted(keeper.timeline, reveal.card);
-  if (hasWon(keeper, gameTarget(state))) {
-    state.status = "finished";
-    state.winnerId = keeper.id;
-    state.round = null;
-    return true;
-  }
-  return false;
+  if (!commitReveal(state)) return false;
+  state.round = null;
+  return true;
 }
 
 // River: bank the points of a revealed round (the card joins the river).
 function bankRiverReveal(state: GameState): void {
-  const river = state.river;
-  const reveal = river?.round?.reveal;
-  if (!river || !reveal) return;
-  const results = riverResults(state);
-  for (const p of state.players) {
-    if (results[p.id]) river.scores[p.id] = (river.scores[p.id] ?? 0) + 1;
-  }
-  river.timeline = insertSorted(river.timeline, reveal.card);
-  river.round = null;
+  if (!state.river?.round?.reveal) return;
+  bankRiverRound(state);
+  state.river.round = null;
 }
 
 // A player leaves, or the host removes them. Lobby: they're simply gone.
@@ -82,7 +65,10 @@ export function removePlayer(input: GameState, playerId: string): GameState | nu
 
   if (state.river) {
     delete state.river.scores[playerId];
-    if (state.river.round) delete state.river.round.answers[playerId];
+    if (state.river.round) {
+      delete state.river.round.answers[playerId];
+      delete state.river.round.years?.[playerId];
+    }
     return state;
   }
 

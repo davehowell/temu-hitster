@@ -17,6 +17,9 @@ export interface Player {
   isHost: boolean;
   timeline: Card[]; // always kept sorted ascending by year
   connected: boolean;
+  // Exact-year bonus points (scored exact year, classic and solo): shown
+  // beside the cards, and they break ties. Absent = 0.
+  yearPoints?: number;
 }
 
 export type RoundPhase =
@@ -40,6 +43,8 @@ export interface Round {
   bettingTitleArtist: boolean;
   guessTitle: string;
   guessArtist: string;
+  // Exact year (FEATURE_EXACT_YEAR): the active player's year for their gap.
+  guessYear?: number;
   challenges: Challenge[];
   reveal: {
     card: Card; // full info, now safe to share
@@ -58,12 +63,17 @@ export type GameStatus = "lobby" | "playing" | "finished";
 export interface RiverRound {
   token: string; // the mystery card
   answers: Record<string, number>; // playerId -> gap 0..timeline.length
+  // Exact year (FEATURE_EXACT_YEAR): playerId -> the year they named with
+  // their answer. A separate map so older pages still read `answers`.
+  years?: Record<string, number>;
   reveal: { card: Card } | null; // right/wrong is derived from answers + year
 }
 
 export interface RiverState {
   timeline: Card[]; // shared, sorted ascending by year
-  scores: Record<string, number>; // playerId -> correct answers
+  // playerId -> correct answers (plus exact-year bonus points in a scored
+  // exact-year game)
+  scores: Record<string, number>;
   round: RiverRound | null;
 }
 
@@ -82,6 +92,10 @@ export interface GameState {
   // First to this many (cards in classic, correct answers in river). Absent =
   // the default (WINNING_CARD_COUNT). Set by FEATURE_GAME_LENGTH.
   target?: number;
+  // Exact year (FEATURE_EXACT_YEAR): players may also name the exact year
+  // ("optional", just for fun) or must ("scored", worth bonus points).
+  // Absent = off.
+  exactYear?: "optional" | "scored";
   // River mode only (absent = classic). In river mode `round` stays null and
   // the river round lives in `river.round`.
   river?: RiverState;

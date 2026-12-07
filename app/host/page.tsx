@@ -8,7 +8,9 @@ import {
   SongCard,
   Timeline,
 } from "@/app/components/ui";
-import { TurnPanel, type TitleArtistBet } from "@/app/components/TurnPanel";
+import { TurnPanel, guessedYear, type Placement } from "@/app/components/TurnPanel";
+import { YearResult } from "@/app/components/YearGuess";
+import { exactYearScored, yearPoints } from "@/lib/game/exactYear";
 import { SoloBoard } from "@/app/components/SoloBoard";
 import { YearOverride } from "@/app/components/YearOverride";
 import { PlaylistPicker } from "@/app/components/PlaylistPicker";
@@ -70,6 +72,7 @@ import type { Card, GameState } from "@/lib/game/types";
 import {
   FEATURE_HOST_PLAYS,
   FEATURE_PLAYLIST_DECK,
+  FEATURE_EXACT_YEAR,
   FEATURE_GAME_LENGTH,
   FEATURE_RIVER,
   FEATURE_ROOM_CONTROLS,
@@ -89,6 +92,10 @@ const HOST_PLAYS_KEY = "hitster.host.plays";
 const HOST_MODE_KEY = "hitster.host.mode";
 // "First to N", remembered between games (FEATURE_GAME_LENGTH).
 const HOST_TARGET_KEY = "hitster.host.target";
+// Exact year off / optional / required, remembered between games
+// (FEATURE_EXACT_YEAR).
+const HOST_EXACT_KEY = "hitster.host.exactYear";
+type ExactYearSetting = "off" | "optional" | "scored";
 type GameMode = "classic" | "river";
 
 interface HostSeat {
@@ -129,6 +136,7 @@ export default function HostPage() {
   const [hostSeat, setHostSeat] = useState<HostSeat>({ on: false, name: "" });
   const [gameMode, setGameMode] = useState<GameMode>("classic");
   const [target, setTarget] = useState(WINNING_CARD_COUNT);
+  const [exactYear, setExactYear] = useState<ExactYearSetting>("off");
   const [playError, setPlayError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // Solo actions in flight (start/next/pause), so double taps can't race.
@@ -183,6 +191,10 @@ export default function HostPage() {
       const saved = Number(localStorage.getItem(HOST_TARGET_KEY));
       if (GAME_LENGTHS.includes(saved)) setTarget(saved);
     }
+    if (FEATURE_EXACT_YEAR) {
+      const saved = localStorage.getItem(HOST_EXACT_KEY);
+      if (saved === "optional" || saved === "scored") setExactYear(saved);
+    }
     // A solo game that ended without cleanup left Spotify on repeat-one.
     if (ok && savedRoom !== SOLO_CODE) restoreRepeat();
   }, []);
@@ -204,9 +216,21 @@ export default function HostPage() {
       /* storage blocked: the choice just isn't remembered */
     }
   }
-  // The game's "first to N", only when the host can choose it.
-  const withTarget = (g: GameState): GameState =>
-    FEATURE_GAME_LENGTH ? { ...g, target } : g;
+  function updateExactYear(v: ExactYearSetting) {
+    setExactYear(v);
+    try {
+      localStorage.setItem(HOST_EXACT_KEY, v);
+    } catch {
+      /* storage blocked: the choice just isn't remembered */
+    }
+  }
+  // The game's settings ("first to N", exact year), each only when the host
+  // can choose it.
+  const withSettings = (g: GameState): GameState => ({
+    ...g,
+    ...(FEATURE_GAME_LENGTH ? { target } : {}),
+    ...(FEATURE_EXACT_YEAR && exactYear !== "off" ? { exactYear } : {}),
+  });
 
   function updateGameMode(mode: GameMode) {
     setGameMode(mode);
@@ -369,7 +393,7 @@ export default function HostPage() {
         createdAt: Date.now(),
       };
       saveDeck(SOLO_CODE, deck);
-      started = startGame(withTarget(lobby), new Map(deck.map((c) => [c.token, c])));
+      started = startGame(withSettings(lobby), new Map(deck.map((c) => [c.token, c])));
       writeSolo(started);
       localStorage.setItem(SOLO_DEVICE_KEY, deviceId);
       localStorage.setItem(HOST_ROOM_KEY, SOLO_CODE);
@@ -446,11 +470,11 @@ export default function HostPage() {
 
   // Place → reveal straight away (nobody to challenge in solo). Ignored if
   // the round moved on since the panel was shown.
-  const soloLock = (token: string, index: number, bet: TitleArtistBet | null) => {
+  const soloLock = (token: string, { index, bet, year }: Placement) => {
     setPlayError(null);
     return djStrict((g, d) =>
       g.round?.token === token
-        ? computeReveal(lockPlacement(g, g.hostId, index, bet), d)
+        ? computeReveal(lockPlacement(g, g.hostId, index, bet, year), d)
         : null,
     ).then(() => undefined);
   };
@@ -507,10 +531,10 @@ export default function HostPage() {
   // The host's own moves when they also play (FEATURE_HOST_PLAYS). `token`
   // is the round the panel was showing; a tap that lands after the round
   // moved on is ignored rather than applied to the new round.
-  const hostLock = (token: string, index: number, bet: TitleArtistBet | null) =>
+  const hostLock = (token: string, { index, bet, year }: Placement) =>
     hostMove(
       token,
-      (g) => lockPlacement(g, g.hostId, index, bet),
+      (g) => lockPlacement(g, g.hostId, index, bet, year),
       (g) => g.round?.token === token && g.round.activePlayerId === g.hostId && g.round.phase !== "listening",
     );
   const hostChallenge = (token: string, index: number) =>
@@ -533,7 +557,7 @@ export default function HostPage() {
       const river = FEATURE_RIVER && gameMode === "river";
       const { state: started, applied } = await apply((g) => {
         if (g.status !== "lobby") return null;
-        const seated = withTarget(seatHost ? addHostPlayer(g, hostSeat.name) : g);
+        const seated = withSettings(seatHost ? addHostPlayer(g, hostSeat.name) : g);
         return river ? startRiver(seated, deckMap) : startGame(seated, deckMap);
       });
       if (!started) throw new Error("This room no longer exists.");
@@ -664,8 +688,10 @@ export default function HostPage() {
     }
   }
 
-  async function riverHostAnswer(token: string, index: number) {
-    const { state, applied } = await djStrict((g) => submitRiverAnswer(g, g.hostId, token, index));
+  async function riverHostAnswer(token: string, index: number, year: number | null) {
+    const { state, applied } = await djStrict((g) =>
+      submitRiverAnswer(g, g.hostId, token, index, year),
+    );
     const already = state?.river?.round?.token === token && state.hostId in state.river.round.answers;
     if (!applied && !already) {
       const err = new Error("Too late — that song was already revealed.");
@@ -843,7 +869,7 @@ export default function HostPage() {
             </div>
             <p className="text-xs text-white/50">
               {gameMode === "river"
-                ? `One shared timeline. Everyone places every song on their phone; it reveals once all have answered. First to ${FEATURE_GAME_LENGTH ? target : WINNING_CARD_COUNT} correct wins.`
+                ? `One shared timeline. Everyone places every song on their phone; it reveals once all have answered. First to ${FEATURE_GAME_LENGTH ? target : WINNING_CARD_COUNT} ${FEATURE_EXACT_YEAR && exactYear === "scored" ? "points" : "correct"} wins.`
                 : `Take turns on your own timelines, with tokens and steals. First to ${FEATURE_GAME_LENGTH ? target : WINNING_CARD_COUNT} cards wins.`}
             </p>
           </Panel>
@@ -863,6 +889,15 @@ export default function HostPage() {
                 </p>
               ) : null;
             })()}
+          </Panel>
+        )}
+        {FEATURE_EXACT_YEAR && (
+          <Panel>
+            <ExactYearPicker
+              value={exactYear}
+              onChange={updateExactYear}
+              mode={FEATURE_RIVER && gameMode === "river" ? "river" : "classic"}
+            />
           </Panel>
         )}
         {FEATURE_HOST_PLAYS && (
@@ -1027,6 +1062,9 @@ export default function HostPage() {
       {FEATURE_SOLO && (
         <div className="space-y-1">
           {FEATURE_GAME_LENGTH && <TargetPicker value={target} onChange={updateTarget} />}
+          {FEATURE_EXACT_YEAR && (
+            <ExactYearPicker value={exactYear} onChange={updateExactYear} mode="solo" />
+          )}
           <Button
             variant="ghost"
             className="w-full"
@@ -1120,7 +1158,7 @@ function DjBoard({
   onNext: () => void;
   onClose: () => void;
   // The host's own moves, when the host is also a player.
-  onHostLock: (token: string, index: number, bet: TitleArtistBet | null) => Promise<void>;
+  onHostLock: (token: string, placement: Placement) => Promise<void>;
   onHostChallenge: (token: string, index: number) => Promise<void>;
   // FEATURE_ROOM_CONTROLS: presence, remove, end game, skip a turn.
   controls?: RoomControlsProps;
@@ -1190,6 +1228,13 @@ function DjBoard({
                 </div>
               );
             })()}
+            <YearResult
+              guess={round?.guessYear}
+              actual={reveal.card.year}
+              scored={exactYearScored(game)}
+              correct={reveal.correct}
+              who={active?.name}
+            />
             {round?.bettingTitleArtist && (
               <div className="text-sm text-white/60">
                 Named the song:{" "}
@@ -1223,7 +1268,8 @@ function DjBoard({
             {round?.phase === "challenging" && round.proposedIndex !== null && active && (
               <div className="w-full space-y-1">
                 <div className="text-center text-xs text-white/50">
-                  {active.name} placed it here — players can challenge, then reveal:
+                  {active.name} placed it here{guessedYear(round)} — players can challenge, then
+                  reveal:
                 </div>
                 <PlacementPreview cards={active.timeline} index={round.proposedIndex} />
               </div>
@@ -1252,7 +1298,7 @@ function DjBoard({
           key={round.token}
           game={game}
           myId={game.hostId}
-          onLock={(i, bet) => onHostLock(round.token, i, bet)}
+          onLock={(p) => onHostLock(round.token, p)}
           onChallenge={(i) => onHostChallenge(round.token, i)}
         />
       )}
@@ -1265,6 +1311,7 @@ function DjBoard({
               <span className="font-semibold">{p.name}</span>
               <span className="text-white/40">
                 {p.timeline.length}/{gameTarget(game)} · {p.tokens}🪙
+                {exactYearScored(game) && ` · ${yearPoints(p)} yr`}
               </span>
               {controls && (
                 <span className="ml-auto flex items-center gap-2">
@@ -1301,6 +1348,53 @@ function TargetPicker({ value, onChange }: { value: number; onChange: (n: number
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+// Exact year (FEATURE_EXACT_YEAR): off, optional (for fun) or required
+// (scored).
+function ExactYearPicker({
+  value,
+  onChange,
+  mode,
+}: {
+  value: ExactYearSetting;
+  onChange: (v: ExactYearSetting) => void;
+  mode: "classic" | "river" | "solo";
+}) {
+  const choices: [ExactYearSetting, string][] = [
+    ["off", "Off"],
+    ["optional", "Optional"],
+    ["scored", "Required"],
+  ];
+  const about =
+    value === "optional"
+      ? "After picking a spot, players can also guess the exact year, just for fun."
+      : value === "scored"
+        ? mode === "river"
+          ? "Everyone also names the exact year. The right spot is 1 point, plus 3 for the exact year or 1 for one year off, so a song is worth up to 4."
+          : mode === "solo"
+            ? "You also name the exact year: +3 year points for the exact year, +1 for one year off."
+            : "The player placing also names the exact year: +3 year points for the exact year, +1 for one year off. Cards still win; year points break ties."
+        : null;
+  return (
+    <div className="space-y-1">
+      <div className="text-sm font-semibold">Exact year</div>
+      <div className="grid grid-cols-3 gap-2">
+        {choices.map(([v, label]) => (
+          <button
+            key={v}
+            onClick={() => onChange(v)}
+            className={`rounded-lg px-3 py-2 text-sm ${
+              value === v ? "bg-accent/20 ring-1 ring-accent" : "bg-white/5"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {about && <p className="text-xs text-white/50">{about}</p>}
     </div>
   );
 }

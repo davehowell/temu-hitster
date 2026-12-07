@@ -4,7 +4,9 @@
 // the next track, so Spotify never sits stopped between turns).
 import type { ReactNode } from "react";
 import { Button, Panel, SongCard, Timeline } from "@/app/components/ui";
-import { TurnPanel, type TitleArtistBet } from "@/app/components/TurnPanel";
+import { TurnPanel, type Placement } from "@/app/components/TurnPanel";
+import { YearResult } from "@/app/components/YearGuess";
+import { exactYearScored, yearPoints } from "@/lib/game/exactYear";
 import { YearOverride } from "@/app/components/YearOverride";
 import { soloStats } from "@/lib/game/localGame";
 import { playerById } from "@/lib/game/logic";
@@ -32,13 +34,14 @@ export function SoloBoard({
   error: string | null;
   onPlay: () => void;
   onPause: () => void;
-  onLock: (token: string, index: number, bet: TitleArtistBet | null) => Promise<void>;
+  onLock: (token: string, placement: Placement) => Promise<void>;
   onAdjustYear: (year: number) => void;
   onNext: () => void;
   onClose: () => void;
   devicePicker: ReactNode; // shown when playback needs attention
 }) {
   const me = playerById(game, game.hostId);
+  const scored = exactYearScored(game);
 
   if (game.status === "finished" || !me) {
     const { turns, hits, misses } = soloStats(game);
@@ -52,6 +55,7 @@ export function SoloBoard({
           </h1>
           <p className="text-white/60">
             {turns} {turns === 1 ? "song" : "songs"} · {hits} right · {misses} wrong
+            {scored && ` · ${yearPoints(me)} year points`}
           </p>
           {me && <Timeline cards={me.timeline} />}
           <Button onClick={onClose}>Play again</Button>
@@ -69,6 +73,7 @@ export function SoloBoard({
         <span className="font-bold text-accent">Solo</span>
         <span className="text-white/50">
           {me.timeline.length}/{gameTarget(game)} cards · {me.tokens}🪙
+          {scored && ` · ${yearPoints(me)} yr`}
         </span>
         <button onClick={onClose} className="text-xs text-white/40 underline">
           quit
@@ -82,6 +87,12 @@ export function SoloBoard({
             <div className={`text-lg font-bold ${reveal.keptBy ? "text-accent" : "text-red-400"}`}>
               {reveal.keptBy ? "Correct — card kept!" : "Wrong spot — discarded."}
             </div>
+            <YearResult
+              guess={round?.guessYear}
+              actual={reveal.card.year}
+              scored={scored}
+              correct={reveal.correct}
+            />
             {round?.bettingTitleArtist && (
               <div className="text-sm text-white/60">
                 Named the song: {reveal.titleArtistCorrect ? "nailed it (+1 token) 🪙" : "not quite"}
@@ -133,7 +144,7 @@ export function SoloBoard({
           key={round.token}
           game={game}
           myId={game.hostId}
-          onLock={(i, bet) => onLock(round.token, i, bet)}
+          onLock={(p) => onLock(round.token, p)}
           onChallenge={async () => {}}
         />
       )}

@@ -9,6 +9,7 @@
 // meant for one song can never land on the next.
 import type { Card, GameState, Player } from "./types";
 import { gameTarget, insertSorted, isPlacementCorrect } from "./logic";
+import { exactYearOn, exactYearScored, validYearGuess, yearBonus } from "./exactYear";
 
 export function isRiver(g: GameState): boolean {
   return !!g.river;
@@ -45,13 +46,16 @@ export function startRiver(input: GameState, deck: Map<string, Card>): GameState
   return state;
 }
 
-// A player's (or the seated host's) answer: the gap in the shared timeline.
-// One answer per player per round; it can't be changed once locked.
+// A player's (or the seated host's) answer: the gap in the shared timeline,
+// and with exact year on, the year they name for it (dropped if it doesn't
+// fit the gap). One answer per player per round; it can't be changed once
+// locked.
 export function submitRiverAnswer(
   input: GameState,
   playerId: string,
   token: string,
   index: number,
+  year?: number | null,
 ): GameState | null {
   const river = input.river;
   const round = river?.round;
@@ -61,7 +65,11 @@ export function submitRiverAnswer(
   if (playerId in round.answers) return null;
   if (!Number.isInteger(index) || index < 0 || index > river.timeline.length) return null;
   const state = structuredClone(input);
-  state.river!.round!.answers[playerId] = index;
+  const r = state.river!.round!;
+  r.answers[playerId] = index;
+  if (exactYearOn(state) && validYearGuess(river.timeline, index, year)) {
+    r.years = { ...r.years, [playerId]: year };
+  }
   return state;
 }
 
@@ -108,6 +116,36 @@ export function riverResults(g: GameState): Record<string, boolean> {
   );
 }
 
+// After the reveal: what each player's answer is worth. 1 for the right gap;
+// in a scored exact-year game, plus +3 for the exact year or +1 for one year
+// off.
+export function riverRoundPoints(g: GameState): Record<string, number> {
+  const reveal = g.river?.round?.reveal;
+  if (!reveal) return {};
+  const years = g.river!.round!.years ?? {};
+  const scored = exactYearScored(g);
+  const results = riverResults(g);
+  return Object.fromEntries(
+    g.players.map((p) => [
+      p.id,
+      results[p.id] ? 1 + (scored ? yearBonus(years[p.id], reveal.card.year) : 0) : 0,
+    ]),
+  );
+}
+
+// Bank a revealed round: its points, and the card joins the shared timeline.
+// Mutates `state` (a copy). Used by "Next song" and by ending the game.
+export function bankRiverRound(state: GameState): void {
+  const river = state.river;
+  const reveal = river?.round?.reveal;
+  if (!river || !reveal) return;
+  const points = riverRoundPoints(state);
+  for (const p of state.players) {
+    if (points[p.id]) river.scores[p.id] = (river.scores[p.id] ?? 0) + points[p.id];
+  }
+  river.timeline = insertSorted(river.timeline, reveal.card);
+}
+
 // Flip the card. Points move only on nextRiver, so a wrong release year can
 // still be fixed first.
 export function revealRiver(
@@ -144,13 +182,11 @@ export function nextRiver(input: GameState, token: string): GameState | null {
   if (input.status !== "playing" || !round?.reveal || round.token !== token) return null;
   const state = structuredClone(input);
   const river = state.river!;
-  const results = riverResults(state);
-  for (const p of state.players) {
-    if (results[p.id]) river.scores[p.id] = (river.scores[p.id] ?? 0) + 1;
+  bankRiverRound(state);
+  // First to the game's target (correct answers, or points) wins.
+  if (state.players.some((p) => riverScore(state, p.id) >= gameTarget(state))) {
+    return finish(state);
   }
-  river.timeline = insertSorted(river.timeline, round.reveal.card);
-  // First to the game's target (correct answers) wins.
-  if (Math.max(0, ...Object.values(river.scores)) >= gameTarget(state)) return finish(state);
   const next = draw(state);
   if (!next) return finish(state);
   river.round = { token: next, answers: {}, reveal: null };
@@ -159,6 +195,12 @@ export function nextRiver(input: GameState, token: string): GameState | null {
 
 export function riverScore(g: GameState, playerId: string): number {
   return g.river?.scores[playerId] ?? 0;
+}
+
+// The score to show: banked, plus a revealed round's points (those are only
+// banked on "Next song").
+export function riverShownScore(g: GameState, playerId: string): number {
+  return riverScore(g, playerId) + (riverRoundPoints(g)[playerId] ?? 0);
 }
 
 // Players with the top score (more than one on a tie), in seating order.

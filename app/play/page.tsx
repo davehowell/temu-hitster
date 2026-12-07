@@ -2,14 +2,16 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Panel, PlacementPreview, SongCard, Timeline } from "@/app/components/ui";
-import { TurnPanel, type TitleArtistBet } from "@/app/components/TurnPanel";
+import { TurnPanel, guessedYear, type Placement } from "@/app/components/TurnPanel";
+import { YearResult } from "@/app/components/YearGuess";
+import { exactYearScored, yearPoints } from "@/lib/game/exactYear";
 import { RiverAnswer, RiverFinished, RiverReveal, RiverScores } from "@/app/components/River";
 import { useGame, useQueryParam } from "@/lib/game/useGame";
 import { getPlayerId } from "@/lib/game/identity";
 import { gameTarget, playerById, turnMode } from "@/lib/game/logic";
 import { lockPlacement, submitChallenge } from "@/lib/game/actions";
 import { applyToGame } from "@/lib/game/rooms";
-import { isRiver, riverScore, submitRiverAnswer } from "@/lib/game/river";
+import { isRiver, riverShownScore, submitRiverAnswer } from "@/lib/game/river";
 import { useRoomPresence } from "@/lib/game/presence";
 import { removePlayer } from "@/lib/game/roster";
 import { ConfirmAction } from "@/app/components/RoomControls";
@@ -157,10 +159,10 @@ export default function PlayPage() {
     }
   }
 
-  const lockIn = (index: number, bet: TitleArtistBet | null) =>
+  const lockIn = ({ index, bet, year }: Placement) =>
     move(
       round!.token,
-      (g) => lockPlacement(g, myId, index, bet),
+      (g) => lockPlacement(g, myId, index, bet, year),
       (g) => g.round?.token === round!.token && g.round.activePlayerId === myId && g.round.phase !== "listening",
     );
   const challenge = (index: number) =>
@@ -170,6 +172,9 @@ export default function PlayPage() {
       (g) => g.round?.token === round!.token && g.round.challenges.some((c) => c.playerId === myId),
     );
 
+  // Exact-year points, shown beside cards when they count (scored mode).
+  const yr = (p: Player) => (exactYearScored(game) ? ` · ${yearPoints(p)} yr` : "");
+
   return (
     <div className="mx-auto w-full max-w-xl space-y-4 p-4">
       <div className="flex items-center justify-between text-sm">
@@ -177,7 +182,7 @@ export default function PlayPage() {
           {me.name}
         </span>
         <span className="text-white/50">
-          {me.timeline.length}/{gameTarget(game)} cards · {me.tokens}🪙
+          {me.timeline.length}/{gameTarget(game)} cards · {me.tokens}🪙{yr(me)}
         </span>
       </div>
 
@@ -210,6 +215,13 @@ export default function PlayPage() {
               </div>
             );
           })()}
+          <YearResult
+            guess={round.guessYear}
+            actual={round.reveal.card.year}
+            scored={exactYearScored(game)}
+            correct={round.reveal.correct}
+            who={isMyTurn ? "You" : active?.name}
+          />
         </Panel>
       ) : isMyTurn && locked ? (
         <Panel className="space-y-2 text-center">
@@ -227,7 +239,9 @@ export default function PlayPage() {
             <span style={{ color: active?.color }} className="font-bold">
               {active?.name}
             </span>{" "}
-            {round?.phase === "challenging" ? "placed a card here:" : "is placing a song…"}
+            {round?.phase === "challenging"
+              ? `placed a card here${guessedYear(round)}:`
+              : "is placing a song…"}
           </p>
           {round?.phase === "challenging" && round.proposedIndex !== null && active && (
             <PlacementPreview cards={active.timeline} index={round.proposedIndex} />
@@ -248,7 +262,7 @@ export default function PlayPage() {
                 {p.id === myId ? "You" : p.name}
               </span>
               <span className="text-white/40">
-                {p.timeline.length}/{gameTarget(game)} · {p.tokens}🪙
+                {p.timeline.length}/{gameTarget(game)} · {p.tokens}🪙{yr(p)}
               </span>
             </div>
             <Timeline cards={p.timeline} />
@@ -282,11 +296,11 @@ function RiverPlay({
   const [error, setError] = useState<{ token: string; message: string } | null>(null);
   const round = game.river?.round;
 
-  async function answer(token: string, index: number) {
+  async function answer(token: string, index: number, year: number | null) {
     setError(null);
     try {
       const { row, applied } = await applyToGame(game.code, (g) =>
-        submitRiverAnswer(g, me.id, token, index),
+        submitRiverAnswer(g, me.id, token, index, year),
       );
       if (row) onRow(row.state, row.version); // show it now (or catch up, if stale)
       const r = row?.state.river?.round;
@@ -305,7 +319,7 @@ function RiverPlay({
           {me.name}
         </span>
         <span className="text-white/50">
-          {riverScore(game, me.id)}/{gameTarget(game)} · river
+          {riverShownScore(game, me.id)}/{gameTarget(game)} · river
         </span>
       </div>
       {game.status === "finished" || !round ? (
@@ -320,7 +334,7 @@ function RiverPlay({
               game={game}
               myId={me.id}
               online={online}
-              onAnswer={(i) => answer(round.token, i)}
+              onAnswer={(i, y) => answer(round.token, i, y)}
             />
           )}
           <RiverScores game={game} myId={me.id} online={online} />

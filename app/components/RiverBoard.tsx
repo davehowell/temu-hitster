@@ -16,7 +16,7 @@ import {
 } from "@/app/components/River";
 import { EndGame, type RoomControlsProps } from "@/app/components/RoomControls";
 import { gameTarget, playerById } from "@/lib/game/logic";
-import { answeredCount, riverResults, riverScore, waitingOn } from "@/lib/game/river";
+import { answeredCount, riverShownScore, waitingOn } from "@/lib/game/river";
 import type { GameState } from "@/lib/game/types";
 
 export function RiverBoard({
@@ -45,7 +45,7 @@ export function RiverBoard({
   onNext: (token: string) => void;
   onAdjustYear: (token: string, year: number) => void;
   // The host's own answer, when the host is seated as a player.
-  onHostAnswer: (token: string, index: number) => Promise<void>;
+  onHostAnswer: (token: string, index: number, year: number | null) => Promise<void>;
   onClose: () => void;
   controls?: RoomControlsProps; // FEATURE_ROOM_CONTROLS
 }) {
@@ -66,10 +66,9 @@ export function RiverBoard({
   const hostIsPlayer = !!playerById(game, game.hostId);
   const me = hostIsPlayer ? game.hostId : undefined;
   const waiting = waitingOn(game, online);
-  const results = riverResults(game);
   const endsNow =
     !!reveal &&
-    (game.players.some((p) => riverScore(game, p.id) + (results[p.id] ? 1 : 0) >= gameTarget(game)) ||
+    (game.players.some((p) => riverShownScore(game, p.id) >= gameTarget(game)) ||
       game.drawIndex >= game.deckTokens.length);
 
   return (
@@ -129,7 +128,7 @@ export function RiverBoard({
           game={game}
           myId={me}
           online={online}
-          onAnswer={(i) => onHostAnswer(round.token, i)}
+          onAnswer={(i, y) => onHostAnswer(round.token, i, y)}
         />
       ) : (
         <Panel>

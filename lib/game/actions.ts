@@ -1,7 +1,7 @@
 // Host-side state transitions. The host is the single source of truth: it holds
 // the full deck privately (so years don't leak over the wire) and is the only
 // peer that reveals, scores, and advances turns.
-import type { Card, Challenge, GameState } from "./types";
+import type { Card, Challenge, GameState, Player } from "./types";
 import {
   insertSorted,
   isPlacementCorrect,
@@ -11,6 +11,7 @@ import {
   playerById,
   titleArtistMatches,
 } from "./logic";
+import { exactYearOn, exactYearScored, validYearGuess, yearBonus, yearPoints } from "./exactYear";
 
 // --- private deck storage (host device only) ---
 const deckKey = (code: string) => `hitster.deck.${code}`;
@@ -50,9 +51,7 @@ export function beginRound(state: GameState): GameState {
   const token = drawToken(state);
   if (!token) {
     // Ran out of songs — whoever has the most cards wins.
-    const leader = [...state.players].sort(
-      (a, b) => b.timeline.length - a.timeline.length,
-    )[0];
+    const leader = classicLeader(state.players);
     state.status = "finished";
     state.winnerId = leader?.id ?? null;
     state.round = null;
@@ -94,13 +93,23 @@ export function startGame(input: GameState, deck: Map<string, Card>): GameState 
   return beginRound(state);
 }
 
+// Most cards wins; on a tie, most exact-year points, then the first seated.
+export function classicLeader(players: Player[]): Player | undefined {
+  return [...players].sort(
+    (a, b) => b.timeline.length - a.timeline.length || yearPoints(b) - yearPoints(a),
+  )[0];
+}
+
 // Active player hears the song, then locks the gap they want (0..timeline.length).
 // If betting a token to name the song, they also type a title + artist guess.
+// With exact year on, they can name the year too; a year that doesn't fit the
+// gap is dropped (the placement still stands).
 export function lockPlacement(
   input: GameState,
   playerId: string,
   index: number,
   bet: { title: string; artist: string } | null,
+  year?: number | null,
 ): GameState {
   const state = clone(input);
   if (!state.round || state.round.activePlayerId !== playerId) return state;
@@ -109,6 +118,10 @@ export function lockPlacement(
   state.round.bettingTitleArtist = bet !== null;
   state.round.guessTitle = bet?.title ?? "";
   state.round.guessArtist = bet?.artist ?? "";
+  const timeline = playerById(state, playerId)?.timeline ?? [];
+  if (exactYearOn(state) && validYearGuess(timeline, index, year)) {
+    state.round.guessYear = year;
+  }
   state.round.phase = "challenging";
   return state;
 }
@@ -211,35 +224,43 @@ export function adjustYear(input: GameState, newYear: number): GameState {
   return state;
 }
 
-// Apply the (possibly year-corrected) outcome to timelines and tokens, then
-// advance to the next turn. With `token`, it only acts on that round, so a
-// repeated "Next turn" can't advance twice (which skipped a player).
+// Apply a revealed round's (possibly year-corrected) outcome: the naming
+// token, the active player's exact-year bonus, and the card to whoever won it.
+// Shared by "Next turn" and the room controls, so both bank a round the same
+// way. True if that card wins the game.
+export function commitReveal(state: GameState): boolean {
+  const round = state.round;
+  const r = round?.reveal;
+  if (!round || !r || r.committed) return false;
+  r.committed = true;
+  const active = playerById(state, round.activePlayerId);
+  // Naming the song is a no-risk bonus: +1 token if right, nothing if wrong.
+  if (active && round.bettingTitleArtist && r.titleArtistCorrect) {
+    active.tokens += 1;
+  }
+  // Year points only for a right placement (a steal means it was wrong).
+  if (active && r.correct && exactYearScored(state)) {
+    const bonus = yearBonus(round.guessYear, r.card.year);
+    if (bonus) active.yearPoints = yearPoints(active) + bonus;
+  }
+  const keeper = r.keptBy ? playerById(state, r.keptBy) : undefined;
+  if (!keeper) return false;
+  keeper.timeline = insertSorted(keeper.timeline, r.card);
+  if (hasWon(keeper, gameTarget(state))) {
+    state.status = "finished";
+    state.winnerId = keeper.id;
+    return true;
+  }
+  return false;
+}
+
+// Bank the revealed round, then advance to the next turn. With `token`, it
+// only acts on that round, so a repeated "Next turn" can't advance twice
+// (which skipped a player).
 export function commitAndNext(input: GameState, token?: string): GameState {
   if (token !== undefined && input.round?.token !== token) return input;
   const state = clone(input);
-  const round = state.round;
-  if (round?.reveal && !round.reveal.committed) {
-    const r = round.reveal;
-    const active = playerById(state, round.activePlayerId);
-    // Naming the song is a no-risk bonus: +1 token if right, nothing if wrong.
-    if (active && round.bettingTitleArtist && r.titleArtistCorrect) {
-      active.tokens += 1;
-    }
-    if (r.keptBy) {
-      const keeper = playerById(state, r.keptBy);
-      if (keeper) {
-        keeper.timeline = insertSorted(keeper.timeline, r.card);
-        r.committed = true;
-        if (hasWon(keeper, gameTarget(state))) {
-          state.status = "finished";
-          state.winnerId = keeper.id;
-          return state;
-        }
-      }
-    }
-    r.committed = true;
-  }
-  if (state.status === "finished") return state;
+  if (commitReveal(state) || state.status === "finished") return state;
   state.turnPointer = nextTurnPointer(state);
   return beginRound(state);
 }
